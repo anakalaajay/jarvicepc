@@ -1,20 +1,45 @@
 import React, { useState } from 'react';
-import { ArrowUpRight, Check, Moon, Plus, Sparkles, Trash2 } from 'lucide-react';
-import type { JarvisTask, TaskCategory, TaskSource } from '../types/jarvis';
+import { Check, Moon, Plus, Sparkles, Trash2 } from 'lucide-react';
+import type { JarvisTask, McpPlugin, McpProvider, McpSyncItem, TaskCategory, TaskSource } from '../types/jarvis';
 import { formatDueTime, getNextMoveTasks, getNightBeforeTasks, getOpenTasks } from '../utils/jarvisLogic';
+import { McpSyncQueueSection } from './McpSyncQueueSection';
 
 interface TasksViewProps {
   tasks: JarvisTask[];
+  isSignedIn: boolean;
+  mcpPlugins: McpPlugin[];
+  mcpSyncItems: McpSyncItem[];
+  syncingMcp: boolean;
   onAddTask: (text: string, category: TaskCategory, dueTime?: string, source?: TaskSource) => void;
   onToggleTask: (id: string) => void;
   onDeleteTask: (id: string) => void;
+  onSyncAllPlugins: () => Promise<void>;
+  onImportMcpPayload: (provider: McpProvider, payload: string, autoQueue: boolean) => Promise<void>;
+  onLoadSampleMcpSync: () => Promise<void>;
+  onQueueMcpItem: (itemId: string) => Promise<void>;
+  onDeleteMcpItem: (itemId: string) => Promise<void>;
+  onOpenMcpSettings: () => void;
+  onSignIn: () => void;
+  onOpenNightReview: () => void;
 }
 
 export const TasksView: React.FC<TasksViewProps> = ({
   tasks,
+  isSignedIn,
+  mcpPlugins,
+  mcpSyncItems,
+  syncingMcp,
   onAddTask,
   onToggleTask,
   onDeleteTask,
+  onSyncAllPlugins,
+  onImportMcpPayload,
+  onLoadSampleMcpSync,
+  onQueueMcpItem,
+  onDeleteMcpItem,
+  onOpenMcpSettings,
+  onSignIn,
+  onOpenNightReview,
 }) => {
   const [todoText, setTodoText] = useState('');
   const [todoDue, setTodoDue] = useState('');
@@ -47,56 +72,47 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const renderTaskRow = (task: JarvisTask) => {
     const badgeText =
       task.category === 'morning_briefing'
-        ? 'MORNING_BRIEFING'
+        ? 'MORNING BRIEFING'
         : task.category === 'next_move'
           ? task.source === 'claude'
-            ? 'NEXT_MOVE · CLAUDE'
+            ? 'NEXT MOVE · CLAUDE'
             : task.source === 'chatgpt'
-              ? 'NEXT_MOVE · CHATGPT'
-              : 'NEXT_MOVE'
+              ? 'NEXT MOVE · CHATGPT'
+              : 'NEXT MOVE'
           : 'TODO';
-
-    const badgeStyle =
-      task.category === 'next_move'
-        ? 'bg-[#e9f5ef] text-[#4f8f79]'
-        : task.category === 'morning_briefing'
-          ? 'bg-[#e5f3f7] text-[#448ca1]'
-          : 'bg-[#f2effa] text-[#8976b0]';
 
     return (
       <div
         key={task.id}
-        className="animate-view-enter flex items-center gap-2.5 border-b border-[#708c9f]/12 py-2.5 last:border-b-0"
+        className="animate-view-enter flex items-center gap-3 border-b border-[#0f172a]/10 py-3 last:border-b-0"
       >
         <button
           type="button"
           onClick={() => onToggleTask(task.id)}
           aria-label={task.done ? `Mark "${task.text}" incomplete` : `Mark "${task.text}" complete`}
           aria-pressed={task.done}
-          className={`grid h-[18px] w-[18px] shrink-0 place-items-center rounded-[5px] border transition-colors duration-75 ${
+          className={`grid h-[19px] w-[19px] shrink-0 place-items-center rounded-[6px] border transition-colors duration-150 ${
             task.done
-              ? 'border-[#46b8ad] bg-[#46b8ad] text-white'
-              : 'border-[#bfd0d7] bg-white/75 text-transparent hover:border-[#46b8ad]'
+              ? 'border-black bg-black text-white'
+              : 'border-[#0f172a]/25 bg-white/80 text-transparent hover:border-[#0f172a]'
           }`}
         >
           {task.done && <Check className="h-3 w-3 stroke-[3]" />}
         </button>
 
         <span
-          className={`min-w-0 flex-1 text-[12px] break-words ${
-            task.done ? 'text-[#9aa7b3] line-through' : 'text-[#485d70]'
+          className={`min-w-0 flex-1 font-body text-[13.5px] break-words ${
+            task.done ? 'text-[hsl(215,25%,32%)]/60 line-through' : 'text-[#0f172a]'
           }`}
         >
           {task.text}
         </span>
 
-        <span
-          className={`shrink-0 rounded-[6px] px-1.5 py-0.5 text-[8.5px] font-bold tracking-[0.4px] ${badgeStyle}`}
-        >
+        <span className="shrink-0 rounded-full border border-[#0f172a]/12 bg-white/75 px-2.5 py-0.5 font-body text-[10px] font-medium tracking-[0.04em] text-[hsl(215,25%,32%)]">
           {badgeText}
         </span>
 
-        <span className="tabular-nums shrink-0 text-[10px] whitespace-nowrap text-[#96a4b0]">
+        <span className="tabular-nums shrink-0 font-body text-[11px] whitespace-nowrap text-[hsl(215,25%,32%)]">
           {formatDueTime(task.dueTime, task.createdAt)}
         </span>
 
@@ -104,7 +120,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
           type="button"
           onClick={() => onDeleteTask(task.id)}
           aria-label={`Delete "${task.text}"`}
-          className="rounded-md p-1 text-[#9aa7b3] transition-colors hover:bg-[#fdeeef] hover:text-[#d5636f]"
+          className="rounded-full p-1.5 text-[hsl(215,25%,32%)] transition-colors hover:bg-[#0f172a]/8 hover:text-[#0f172a]"
         >
           <Trash2 className="h-3.5 w-3.5" />
         </button>
@@ -113,64 +129,74 @@ export const TasksView: React.FC<TasksViewProps> = ({
   };
 
   return (
-    <section aria-label="Night-before and next moves" className="animate-view-enter">
-      {/* Page Intro */}
-      <div className="mt-4 mb-6 flex items-center justify-between gap-4 px-0.5">
+    <section aria-label="Night-before and next moves">
+      {/* Editorial Page Intro */}
+      <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-[#0f172a]/10 pb-6">
         <div>
-          <div className="flex items-center gap-[9px] text-[10px] font-bold tracking-[1.45px] text-[#7d91a3]">
-            <span className="h-px w-[22px] bg-[#63bdb6]" aria-hidden="true" />
-            MAKE TOMORROW EASIER
-          </div>
-          <h1 className="font-heading mt-[11px] mb-[7px] text-[clamp(29px,3.5vw,41px)] leading-[1.2] font-semibold tracking-[-1.6px] text-[#25384c]">
-            Night-before <span className="text-[#56aaa7]">& next moves.</span>
+          <p className="m-0 font-body text-[12px] font-medium text-[hsl(215,25%,32%)]">
+            Make tomorrow easier
+          </p>
+          <h1 className="font-display mt-2 mb-1.5 text-[42px] leading-[0.98] font-normal tracking-[-0.03em] text-[#0f172a] sm:text-[54px]">
+            Night-before <em className="not-italic">&amp; next moves.</em>
           </h1>
-          <p className="m-0 text-[13.5px] text-[#7f8ea0]">
-            A clear mind starts with getting it out of your head.
+          <p className="m-0 font-body text-[15px] leading-[1.6] text-[hsl(215,25%,32%)]">
+            A clear mind starts with getting everything out of your head.
           </p>
         </div>
 
-        <div className="glass-panel flex shrink-0 items-center gap-2.5 px-4 py-2.5">
-          <strong
-            data-testid="open-task-progress"
-            className="font-heading tabular-nums text-[24px] leading-none font-bold text-[#53aaa6]"
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={onOpenNightReview}
+            className="inline-flex min-h-[46px] items-center gap-2 rounded-full border border-[#0f172a]/15 bg-white/80 px-5 font-body text-[13px] font-medium text-[#0f172a] transition-transform duration-200 hover:scale-[1.03] hover:bg-white"
           >
-            {openCount}
-          </strong>
-          <span className="text-[10.5px] leading-[1.25] text-[#8494a3]">
-            open
-            <br />
-            items
-          </span>
+            <Moon className="h-4 w-4" />
+            <span>Night-before review</span>
+          </button>
+
+          <div className="glass-panel flex shrink-0 items-center gap-3 px-5 py-3">
+            <strong
+              data-testid="open-task-progress"
+              className="font-display tabular-nums text-[34px] leading-none font-normal text-[#0f172a]"
+            >
+              {openCount}
+            </strong>
+            <span className="font-body text-[12px] leading-[1.25] font-medium text-[hsl(215,25%,32%)]">
+              open
+              <br />
+              items
+            </span>
+          </div>
         </div>
       </div>
 
-      {/* 2-Column Task Manager */}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      {/* 2-Column Editorial Frosted Glass Task Manager */}
+      <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
         {/* Column 1: Night-Before To-Dos */}
-        <article className="glass-panel flex min-h-[360px] flex-col p-5">
-          <div className="flex items-center gap-3">
-            <div className="grid h-[36px] w-[36px] shrink-0 place-items-center rounded-[12px] bg-[#eee9fb] text-[#8e74b8]">
+        <article className="glass-panel flex min-h-[380px] flex-col p-6 sm:p-7">
+          <div className="flex items-center gap-3.5">
+            <div className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-[#0f172a]/12 bg-white/80 text-[#0f172a]">
               <Moon className="h-4 w-4" />
             </div>
             <div>
-              <span className="block text-[9.5px] font-bold tracking-[1.45px] text-[#91a0b1]">
-                SET YOURSELF UP
+              <span className="block font-body text-[11.5px] font-medium text-[hsl(215,25%,32%)]">
+                Set yourself up
               </span>
-              <h2 className="font-heading mt-0.5 text-[16px] font-semibold tracking-[-0.3px] text-[#3e5367]">
+              <h2 className="font-display mt-0.5 mb-0 text-[26px] leading-tight font-normal tracking-[-0.02em] text-[#0f172a]">
                 Night-before to-dos
               </h2>
             </div>
-            <span className="tabular-nums ml-auto text-[12px] font-semibold text-[#7890a0]">
+            <span className="tabular-nums ml-auto font-display text-[24px] leading-none text-[#0f172a]">
               {nightBefore.length}
             </span>
           </div>
 
-          <p className="my-3.5 text-[12px] text-[#8797a5]">
+          <p className="my-4 font-body text-[13.5px] text-[hsl(215,25%,32%)]">
             Small things that make tomorrow feel lighter.
           </p>
 
-          <form onSubmit={handleAddTodo} className="space-y-2">
-            <div className="flex h-[42px] items-center rounded-[11px] border border-[#d4e1e9]/90 bg-white/60 p-1">
+          <form onSubmit={handleAddTodo} className="space-y-2.5">
+            <div className="flex h-[46px] items-center rounded-full border border-[#0f172a]/15 bg-white/80 p-1.5 pl-4">
               <label htmlFor="todo-input" className="sr-only">
                 Add a night-before task
               </label>
@@ -182,18 +208,18 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 placeholder="Add a task for tomorrow…"
                 maxLength={140}
                 required
-                className="min-w-0 flex-1 bg-transparent px-2.5 text-[12px] text-[#3a5064] placeholder-[#9ca9b5] focus:outline-none"
+                className="min-w-0 flex-1 bg-transparent font-body text-[13.5px] text-[#0f172a] placeholder-[#64748b] focus:outline-none"
               />
               <button
                 type="submit"
                 aria-label="Add night-before task"
-                className="grid h-[32px] w-[32px] shrink-0 place-items-center rounded-[8px] bg-[#e3f4f0] text-[#3b9e94] transition-colors hover:bg-[#cdece5]"
+                className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-full bg-black text-white transition-transform duration-200 hover:scale-[1.05]"
               >
                 <Plus className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#7c8e9e]">
+            <div className="flex flex-wrap items-center gap-2 font-body text-[12px] text-[hsl(215,25%,32%)]">
               <label htmlFor="todo-category" className="sr-only">
                 Task badge category
               </label>
@@ -201,7 +227,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 id="todo-category"
                 value={todoCategory}
                 onChange={(e) => setTodoCategory(e.target.value as 'todo' | 'morning_briefing')}
-                className="rounded-lg border border-[#d4e1e9]/80 bg-white/60 px-2 py-1 text-[11px] font-medium text-[#54697c]"
+                className="rounded-full border border-[#0f172a]/14 bg-white/75 px-3 py-1.5 font-body text-[12px] font-medium text-[#0f172a]"
               >
                 <option value="todo">Category: todo</option>
                 <option value="morning_briefing">Category: morning_briefing</option>
@@ -216,22 +242,22 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 value={todoDue}
                 onChange={(e) => setTodoDue(e.target.value)}
                 aria-label="To-do due time"
-                className="rounded-lg border border-[#d4e1e9]/80 bg-white/60 px-2 py-1 text-[11px] text-[#54697c]"
+                className="rounded-full border border-[#0f172a]/14 bg-white/75 px-3 py-1.5 font-body text-[12px] text-[#0f172a]"
               />
             </div>
           </form>
 
-          <div data-testid="todo-list" className="mt-3 flex-1">
+          <div data-testid="todo-list" className="mt-4 flex-1">
             {nightBefore.length === 0 ? (
-              <div className="flex min-h-[130px] items-center justify-center gap-3 text-left text-[#91a0ad]">
-                <span className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-[12px] bg-[#e4eff3]/75 text-[#88a4a4]">
+              <div className="flex min-h-[130px] items-center justify-center gap-3 text-left text-[hsl(215,25%,32%)]">
+                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-[#0f172a]/12 bg-white/75 text-[#0f172a]">
                   <Sparkles className="h-4 w-4" />
                 </span>
                 <div>
-                  <strong className="block text-[12px] font-semibold text-[#6b7e91]">
+                  <strong className="block font-body text-[13.5px] font-medium text-[#0f172a]">
                     Nothing on the list yet.
                   </strong>
-                  <p className="mt-0.5 text-[11px] text-[#96a4b0]">
+                  <p className="mt-0.5 mb-0 font-body text-[12.5px] text-[hsl(215,25%,32%)]">
                     Add an item here whenever it comes to mind.
                   </p>
                 </div>
@@ -241,39 +267,37 @@ export const TasksView: React.FC<TasksViewProps> = ({
             )}
           </div>
 
-          <div className="mt-3 flex items-center justify-between border-t border-[#708c9f]/12 pt-3 text-[10.5px] text-[#95a3af]">
-            <span className="rounded-[6px] bg-[#f0ecf7] px-2 py-1 text-[8.5px] font-bold tracking-[0.7px] text-[#8976b0]">
-              TODO · MORNING_BRIEFING
-            </span>
-            <span>Saved on this device</span>
+          <div className="mt-4 flex items-center justify-between border-t border-[#0f172a]/10 pt-3.5 font-body text-[12px] text-[hsl(215,25%,32%)]">
+            <span className="font-medium text-[#0f172a]">Todo · Morning briefing</span>
+            <span>{isSignedIn ? 'Synced to your account' : 'Saved on this device'}</span>
           </div>
         </article>
 
         {/* Column 2: AI Next Moves (Claude / ChatGPT Sync Queue) */}
-        <article className="glass-panel flex min-h-[360px] flex-col p-5">
-          <div className="flex items-center gap-3">
-            <div className="grid h-[36px] w-[36px] shrink-0 place-items-center rounded-[12px] bg-[#def3ec] text-[#48a18a]">
+        <article className="glass-panel flex min-h-[380px] flex-col p-6 sm:p-7">
+          <div className="flex items-center gap-3.5">
+            <div className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-[#0f172a]/12 bg-white/80 text-[#0f172a]">
               <Sparkles className="h-4 w-4" />
             </div>
             <div>
-              <span className="block text-[9.5px] font-bold tracking-[1.45px] text-[#91a0b1]">
-                AI WORKFLOW QUEUE
+              <span className="block font-body text-[11.5px] font-medium text-[hsl(215,25%,32%)]">
+                AI workflow queue
               </span>
-              <h2 className="font-heading mt-0.5 text-[16px] font-semibold tracking-[-0.3px] text-[#3e5367]">
+              <h2 className="font-display mt-0.5 mb-0 text-[26px] leading-tight font-normal tracking-[-0.02em] text-[#0f172a]">
                 AI next moves
               </h2>
             </div>
-            <span className="tabular-nums ml-auto text-[12px] font-semibold text-[#7890a0]">
+            <span className="tabular-nums ml-auto font-display text-[24px] leading-none text-[#0f172a]">
               {nextMoves.length}
             </span>
           </div>
 
-          <p className="my-3.5 text-[12px] text-[#8797a5]">
+          <p className="my-4 font-body text-[13.5px] text-[hsl(215,25%,32%)]">
             Ideas and follow-ups from Claude or ChatGPT.
           </p>
 
-          <form onSubmit={handleAddMove} className="space-y-2">
-            <div className="flex h-[42px] items-center rounded-[11px] border border-[#d4e1e9]/90 bg-white/60 p-1">
+          <form onSubmit={handleAddMove} className="space-y-2.5">
+            <div className="flex h-[46px] items-center rounded-full border border-[#0f172a]/15 bg-white/80 p-1.5 pl-4">
               <label htmlFor="move-input" className="sr-only">
                 Add an AI next move
               </label>
@@ -285,18 +309,18 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 placeholder="Add a next move…"
                 maxLength={140}
                 required
-                className="min-w-0 flex-1 bg-transparent px-2.5 text-[12px] text-[#3a5064] placeholder-[#9ca9b5] focus:outline-none"
+                className="min-w-0 flex-1 bg-transparent font-body text-[13.5px] text-[#0f172a] placeholder-[#64748b] focus:outline-none"
               />
               <button
                 type="submit"
                 aria-label="Add AI next move"
-                className="grid h-[32px] w-[32px] shrink-0 place-items-center rounded-[8px] bg-[#e3f4f0] text-[#3b9e94] transition-colors hover:bg-[#cdece5]"
+                className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-full bg-black text-white transition-transform duration-200 hover:scale-[1.05]"
               >
                 <Plus className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#7c8e9e]">
+            <div className="flex flex-wrap items-center gap-2 font-body text-[12px] text-[hsl(215,25%,32%)]">
               <label htmlFor="move-source" className="sr-only">
                 AI workflow source
               </label>
@@ -304,7 +328,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 id="move-source"
                 value={moveSource}
                 onChange={(e) => setMoveSource(e.target.value as TaskSource)}
-                className="rounded-lg border border-[#d4e1e9]/80 bg-white/60 px-2 py-1 text-[11px] font-medium text-[#54697c]"
+                className="rounded-full border border-[#0f172a]/14 bg-white/75 px-3 py-1.5 font-body text-[12px] font-medium text-[#0f172a]"
               >
                 <option value="claude">Source: Claude</option>
                 <option value="chatgpt">Source: ChatGPT</option>
@@ -320,22 +344,22 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 value={moveDue}
                 onChange={(e) => setMoveDue(e.target.value)}
                 aria-label="Next move due time"
-                className="rounded-lg border border-[#d4e1e9]/80 bg-white/60 px-2 py-1 text-[11px] text-[#54697c]"
+                className="rounded-full border border-[#0f172a]/14 bg-white/75 px-3 py-1.5 font-body text-[12px] text-[#0f172a]"
               />
             </div>
           </form>
 
-          <div data-testid="move-list" className="mt-3 flex-1">
+          <div data-testid="move-list" className="mt-4 flex-1">
             {nextMoves.length === 0 ? (
-              <div className="flex min-h-[130px] items-center justify-center gap-3 text-left text-[#91a0ad]">
-                <span className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-[12px] bg-[#e4eff3]/75 text-[#88a4a4]">
+              <div className="flex min-h-[130px] items-center justify-center gap-3 text-left text-[hsl(215,25%,32%)]">
+                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-[#0f172a]/12 bg-white/75 text-[#0f172a]">
                   <Sparkles className="h-4 w-4" />
                 </span>
                 <div>
-                  <strong className="block text-[12px] font-semibold text-[#6b7e91]">
+                  <strong className="block font-body text-[13.5px] font-medium text-[#0f172a]">
                     Nothing queued yet.
                   </strong>
-                  <p className="mt-0.5 text-[11px] text-[#96a4b0]">
+                  <p className="mt-0.5 mb-0 font-body text-[12.5px] text-[hsl(215,25%,32%)]">
                     Capture next steps from Claude or ChatGPT here.
                   </p>
                 </div>
@@ -345,33 +369,27 @@ export const TasksView: React.FC<TasksViewProps> = ({
             )}
           </div>
 
-          <div className="mt-3 flex items-center justify-between border-t border-[#708c9f]/12 pt-3 text-[10.5px] text-[#95a3af]">
-            <span className="rounded-[6px] bg-[#e6f3ed] px-2 py-1 text-[8.5px] font-bold tracking-[0.7px] text-[#4f8f79]">
-              NEXT_MOVE
-            </span>
-            <span>Sync-ready task structure</span>
+          <div className="mt-4 flex items-center justify-between border-t border-[#0f172a]/10 pt-3.5 font-body text-[12px] text-[hsl(215,25%,32%)]">
+            <span className="font-medium text-[#0f172a]">Next move</span>
+            <span>{isSignedIn ? 'Cloud + MCP connected' : 'MCP queue ready'}</span>
           </div>
         </article>
       </div>
 
-      {/* Sync Ready Banner */}
-      <div className="glass-panel mt-4 flex flex-wrap items-center gap-3 px-4 py-3.5">
-        <span className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-[9px] bg-[#e3f2ed] text-[#4fa086]">
-          <ArrowUpRight className="h-4 w-4" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <strong className="block text-[12px] font-semibold text-[#556b7f]">
-            Ready for a database connection
-          </strong>
-          <small className="mt-0.5 block text-[11px] text-[#8d9ba8]">
-            Your task data is organized locally and structured cleanly for Firebase Firestore sync when you&apos;re ready.
-          </small>
-        </div>
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-[#e8f4ef] px-2.5 py-1 text-[9px] font-bold tracking-[0.6px] whitespace-nowrap text-[#5e8f81]">
-          <span className="h-1.5 w-1.5 rounded-full bg-[#5cbc9b]" aria-hidden="true" />
-          LOCAL FIRST
-        </span>
-      </div>
+      {/* Claude & ChatGPT MCP Sync Queue */}
+      <McpSyncQueueSection
+        syncItems={mcpSyncItems}
+        plugins={mcpPlugins}
+        isSignedIn={isSignedIn}
+        syncingAll={syncingMcp}
+        onSyncAllPlugins={onSyncAllPlugins}
+        onImportPayload={onImportMcpPayload}
+        onLoadSampleSync={onLoadSampleMcpSync}
+        onQueueItem={onQueueMcpItem}
+        onDeleteItem={onDeleteMcpItem}
+        onOpenMcpSettings={onOpenMcpSettings}
+        onSignIn={onSignIn}
+      />
     </section>
   );
 };

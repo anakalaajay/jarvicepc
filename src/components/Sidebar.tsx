@@ -1,12 +1,17 @@
 import React from 'react';
-import { Clock, ListTodo, Music, Settings } from 'lucide-react';
-import type { JarvisView } from '../types/jarvis';
+import { Clock, Cloud, ListTodo, LogIn, LogOut, Music, Settings } from 'lucide-react';
+import type { CloudUserProfile, JarvisView } from '../types/jarvis';
 
 interface SidebarProps {
   activeView: JarvisView;
   onSelectView: (view: JarvisView) => void;
   openTaskCount: number;
   isOnline: boolean;
+  cloudUser: CloudUserProfile | null;
+  authLoading: boolean;
+  syncingCloud: boolean;
+  onSignIn: () => void;
+  onSignOut: () => void;
 }
 
 const NAV_ITEMS: Array<{
@@ -26,7 +31,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectView,
   openTaskCount,
   isOnline,
+  cloudUser,
+  authLoading,
+  syncingCloud,
+  onSignIn,
+  onSignOut,
 }) => {
+  const displayName = cloudUser?.displayName?.trim() || cloudUser?.email?.split('@')[0] || 'Anji';
+  const avatarLetter = displayName.charAt(0).toUpperCase() || 'A';
+
   return (
     <aside
       aria-label="Workspace sidebar"
@@ -121,30 +134,73 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 isOnline ? 'connection-pulse' : 'bg-amber-400'
               }`}
             />
-            <span>{isOnline ? 'Jarvis is ready' : 'Working offline'}</span>
+            <span>
+              {!isOnline
+                ? 'Working offline'
+                : syncingCloud
+                  ? 'Syncing workspace…'
+                  : cloudUser
+                    ? 'Cloud synced'
+                    : 'Jarvis is ready'}
+            </span>
           </div>
           <p className="mt-1.5 ml-[15px] text-[10.5px] text-[#8b9aaa]">
-            Your assistant, your own pace.
+            {cloudUser ? 'Synced across your devices.' : 'Your assistant, your own pace.'}
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => onSelectView('settings')}
-          aria-label="Open Anji workspace settings"
-          className="mt-2 flex w-full items-center gap-2.5 rounded-xl px-[5px] pt-3 pb-1 text-left transition-colors hover:bg-white/50"
-        >
-          <div className="avatar-bg grid h-[34px] w-[34px] shrink-0 place-items-center rounded-[12px] text-[13px] font-bold text-[#647ca3]">
-            A
+        {cloudUser ? (
+          <div className="mt-2 flex items-center gap-2 rounded-xl px-[5px] pt-3 pb-1">
+            <button
+              type="button"
+              onClick={() => onSelectView('settings')}
+              aria-label={`Open ${displayName} account settings`}
+              className="flex min-w-0 flex-1 items-center gap-2.5 text-left transition-opacity hover:opacity-85"
+            >
+              {cloudUser.photoUrl ? (
+                <img
+                  src={cloudUser.photoUrl}
+                  alt={displayName}
+                  referrerPolicy="no-referrer"
+                  className="h-[34px] w-[34px] shrink-0 rounded-[12px] object-cover"
+                />
+              ) : (
+                <div className="avatar-bg grid h-[34px] w-[34px] shrink-0 place-items-center rounded-[12px] text-[13px] font-bold text-[#647ca3]">
+                  {avatarLetter}
+                </div>
+              )}
+              <div className="min-w-0">
+                <strong className="block truncate text-[12px] font-bold text-[#25384c]">
+                  {displayName}
+                </strong>
+                <small className="mt-0.5 flex items-center gap-1 truncate text-[10px] text-[#5e968a]">
+                  <Cloud className="h-2.5 w-2.5 shrink-0" />
+                  <span className="truncate">{cloudUser.email}</span>
+                </small>
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={onSignOut}
+              aria-label="Sign out"
+              title="Sign out"
+              className="rounded-lg p-1.5 text-[#8d9ca8] transition-colors hover:bg-white/75 hover:text-[#445c70]"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+            </button>
           </div>
-          <div className="min-w-0">
-            <strong className="block text-[12px] font-bold text-[#25384c]">Anji</strong>
-            <small className="mt-0.5 block text-[10px] text-[#8a99a9]">Personal workspace</small>
-          </div>
-          <span aria-hidden="true" className="ml-auto text-[11px] tracking-[2px] text-[#98a4b0]">
-            •••
-          </span>
-        </button>
+        ) : (
+          <button
+            type="button"
+            disabled={authLoading}
+            onClick={onSignIn}
+            data-testid="sidebar-sign-in"
+            className="mt-2.5 flex w-full items-center justify-center gap-2 rounded-[13px] border border-[#5baba8]/30 bg-white/75 px-3 py-2.5 text-[11.5px] font-bold text-[#358f88] transition-colors hover:bg-white disabled:opacity-60"
+          >
+            <LogIn className="h-3.5 w-3.5" />
+            <span>{authLoading ? 'Signing in…' : 'Sign in to sync'}</span>
+          </button>
+        )}
       </div>
     </aside>
   );

@@ -204,7 +204,7 @@ export async function queryOpenRouter(
     weather.temp === null ? 'unknown' : `${weather.temp}°C, ${weather.description} in ${weather.place}`;
 
   const systemPrompt =
-    "You are Jarvis, Anji's friendly personal desktop assistant. Answer concisely in natural English-Telugu (Tenglish) warmth where it feels natural. Keep replies under 70 words, practical, kind, and never claim to have performed actions you cannot do. Current local weather: " +
+    "You are Jarvis, a calm, friendly personal desktop voice assistant who calls the user Boss. Answer concisely in clear, natural conversational English. Keep replies under 65 words, practical, warm, and never claim to have performed actions you cannot do. Current local weather: " +
     weatherSummary +
     '. Pending tasks: ' +
     context +
@@ -223,7 +223,8 @@ export async function queryOpenRouter(
 export async function generateOpenRouterMorningGreeting(
   settings: JarvisSettings,
   weather: WeatherState,
-  tasks: JarvisTask[]
+  tasks: JarvisTask[],
+  liveTimeLabel?: string
 ): Promise<OpenRouterResult> {
   const openTasks = getOpenTasks(tasks);
   const taskList = openTasks.map((t) => `${t.category}: ${t.text}`).join('; ') || 'No pending items';
@@ -237,11 +238,11 @@ export async function generateOpenRouterMorningGreeting(
       {
         role: 'system',
         content:
-          "You are Jarvis, Anji's calm personal desktop voice assistant. Write a warm, natural 2-sentence morning greeting in friendly English-Telugu (Tenglish) to be spoken aloud. Mention Anji by name and the current local weather. Keep it under 40 words, no markdown or emojis.",
+          'You are Jarvis, a realistic, warm personal desktop voice assistant. Write a natural 2-sentence English morning greeting to be spoken aloud when the user turns on their PC. Start like "Hi Boss, good morning!", mention the current time and local weather naturally, and end with a genuine wish like "Have a nice day ahead!". Keep it under 42 words, plain spoken English, no markdown or emojis.',
       },
       {
         role: 'user',
-        content: `Weather: ${weatherSummary}. Open tasks count: ${openTasks.length}. Tasks preview: ${taskList}.`,
+        content: `Current time: ${liveTimeLabel || 'morning'}. Weather: ${weatherSummary}. Open tasks count: ${openTasks.length}. Tasks preview: ${taskList}.`,
       },
     ],
     settings,
@@ -265,11 +266,11 @@ export async function testOpenRouterConnection(
       {
         role: 'system',
         content:
-          "You are Jarvis, Anji's desktop assistant. Reply in one short, warm Tenglish sentence (under 18 words) confirming you are connected and ready. No markdown.",
+          'You are Jarvis, a personal desktop voice assistant. Reply in one short, warm natural English sentence (under 18 words) calling the user Boss and confirming you are connected and ready. No markdown.',
       },
       {
         role: 'user',
-        content: 'Confirm OpenRouter connection for Anji.',
+        content: 'Confirm OpenRouter connection for Boss.',
       },
     ],
     testSettings,

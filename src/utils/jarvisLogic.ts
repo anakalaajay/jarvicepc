@@ -1,8 +1,11 @@
 import type {
   AudioTrack,
   BriefingLog,
+  CalendarEventItem,
+  GmailMessageItem,
   JarvisSettings,
   JarvisTask,
+  StudioVoiceName,
   TaskCategory,
   TaskSource,
   TimedAlert,
@@ -16,7 +19,30 @@ export const STORAGE_KEYS = {
   logs: 'jarvis.logs.v1',
   settings: 'jarvis.settings.v1',
   alerts: 'jarvis.alerts.v1',
+  mcpPlugins: 'jarvis.mcp.plugins.v1',
+  mcpSyncItems: 'jarvis.mcp.items.v1',
+  lastAutoGreetDate: 'jarvis.lastAutoGreetDate.v1',
+  lastAutoGreetTime: 'jarvis.lastAutoGreetTime.v1',
+  focusStats: 'jarvis.focusStats.v1',
+  nightReview: 'jarvis.nightReview.v1',
 } as const;
+
+export const MORNING_AUTO_START_HOUR = 5;
+export const MORNING_AUTO_END_HOUR = 9;
+
+export interface StudioVoiceOption {
+  value: StudioVoiceName;
+  label: string;
+  tone: string;
+}
+
+export const STUDIO_VOICE_OPTIONS: StudioVoiceOption[] = [
+  { value: 'Charon', label: 'Charon', tone: 'Calm & grounded' },
+  { value: 'Fenrir', label: 'Fenrir', tone: 'Warm & confident' },
+  { value: 'Kore', label: 'Kore', tone: 'Clear & articulate' },
+  { value: 'Zephyr', label: 'Zephyr', tone: 'Light & conversational' },
+  { value: 'Puck', label: 'Puck', tone: 'Upbeat & energetic' },
+];
 
 export const DEFAULT_SETTINGS: JarvisSettings = {
   apiKey: '',
@@ -24,6 +50,10 @@ export const DEFAULT_SETTINGS: JarvisSettings = {
   rate: 1,
   pitch: 1,
   city: 'guntur',
+  autoMorningGreet: true,
+  voiceEngine: 'studio',
+  studioVoice: 'Charon',
+  wakeWordEnabled: false,
 };
 
 export interface OpenRouterModelOption {
@@ -38,10 +68,21 @@ export const OPENROUTER_MODELS: OpenRouterModelOption[] = [
   { value: 'openrouter/free', label: 'OpenRouter Free · automatic fallback' },
 ];
 
-export const CITY_COORDS: Record<Exclude<WeatherCityKey, 'auto'>, { lat: number; lon: number; label: string }> = {
+export const CITY_COORDS: Record<'guntur' | 'hyderabad', { lat: number; lon: number; label: string }> = {
   guntur: { lat: 16.3067, lon: 80.4365, label: 'Guntur, India' },
   hyderabad: { lat: 17.385, lon: 78.4867, label: 'Hyderabad, India' },
 };
+
+export function formatGeoPlaceName(parts: {
+  name?: string;
+  admin1?: string;
+  country?: string;
+}): string {
+  const unique = [parts.name, parts.admin1, parts.country]
+    .map((p) => (p || '').trim())
+    .filter((p, idx, arr) => p.length > 0 && arr.indexOf(p) === idx);
+  return unique.join(', ') || 'Selected location';
+}
 
 const WEATHER_MAP: Record<number, { description: string; iconKind: WeatherIconKind }> = {
   0: { description: 'Clear skies', iconKind: 'sun' },
@@ -133,10 +174,118 @@ export function formatDueTime(dueTime?: string, createdAt?: string): string {
   return 'Anytime';
 }
 
+export function getLocalDateKey(now: Date): string {
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export function isInMorningAutoWindow(
+  now: Date,
+  startHour: number = MORNING_AUTO_START_HOUR,
+  endHour: number = MORNING_AUTO_END_HOUR
+): boolean {
+  const hour = now.getHours();
+  return hour >= startHour && hour < endHour;
+}
+
+export function shouldTriggerAutoMorningGreet(
+  now: Date,
+  lastDateKey: string,
+  enabled: boolean
+): boolean {
+  if (!enabled) return false;
+  if (!isInMorningAutoWindow(now)) return false;
+  return lastDateKey !== getLocalDateKey(now);
+}
+
+export function getTimeOfDayGreeting(now: Date): 'Good morning' | 'Good afternoon' | 'Good evening' {
+  const hour = now.getHours();
+  if (hour < 12) return 'Good morning';
+  if (hour < 17) return 'Good afternoon';
+  return 'Good evening';
+}
+
+export function formatLiveClock(now: Date, includeSeconds = false): string {
+  return new Intl.DateTimeFormat('en-US', {
+    hour: 'numeric',
+    minute: '2-digit',
+    ...(includeSeconds ? { second: '2-digit' } : {}),
+  }).format(now);
+}
+
+export function formatCountdown(totalSeconds: number): string {
+  const clamped = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(clamped / 60);
+  const secs = clamped % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+export function buildWorkspaceBriefingSummary(
+  events: Pick<CalendarEventItem, 'summary' | 'startIso' | 'isAllDay'>[],
+  messages: Pick<GmailMessageItem, 'from' | 'subject'>[]
+): string {
+  const parts: string[] = [];
+
+  if (events.length > 0) {
+    const first = events[0];
+    const timeLabel = first.isAllDay
+      ? 'all day'
+      : (() => {
+          const d = new Date(first.startIso);
+          return Number.isNaN(d.getTime()) ? '' : `at ${formatLiveClock(d, false)}`;
+        })();
+    parts.push(
+      `On your calendar today, you have ${events.length} event${events.length === 1 ? '' : 's'}, starting with ${first.summary}${timeLabel ? ` ${timeLabel}` : ''}.`
+    );
+  }
+
+  if (messages.length > 0) {
+    const firstMail = messages[0];
+    parts.push(
+      `In Gmail, you have ${messages.length} unread inbox message${messages.length === 1 ? '' : 's'}, including "${firstMail.subject}" from ${firstMail.from}.`
+    );
+  }
+
+  return parts.join(' ');
+}
+
+export function buildBossMorningGreeting(
+  now: Date,
+  weather: Pick<WeatherState, 'temp' | 'description' | 'place'>,
+  tasks: JarvisTask[],
+  workspace?: {
+    events: Pick<CalendarEventItem, 'summary' | 'startIso' | 'isAllDay'>[];
+    messages: Pick<GmailMessageItem, 'from' | 'subject'>[];
+  }
+): string {
+  const timeText = formatLiveClock(now, false);
+  const greeting = getTimeOfDayGreeting(now);
+  const open = getOpenTasks(tasks);
+
+  const weatherSentence =
+    weather.temp === null
+      ? ''
+      : ` Outside in ${weather.place}, it's ${weather.temp} degrees with ${weather.description.toLowerCase()}.`;
+
+  const workspaceSentence = workspace
+    ? buildWorkspaceBriefingSummary(workspace.events, workspace.messages)
+    : '';
+  const workspaceChunk = workspaceSentence ? ` ${workspaceSentence}` : '';
+
+  const taskSentence =
+    open.length > 0
+      ? ` You have ${open.length} priorit${open.length === 1 ? 'y' : 'ies'} lined up, starting with ${open[0].text}.`
+      : ' Your schedule is clear and ready for a fresh start.';
+
+  return `Hi Boss, ${greeting.toLowerCase()}! It's ${timeText}.${weatherSentence}${workspaceChunk}${taskSentence} Have a nice day ahead!`;
+}
+
 export function buildPendingTasksScript(tasks: JarvisTask[]): string {
   const pending = getOpenTasks(tasks);
   if (pending.length === 0) {
-    return 'Anji, pending to-dos or next moves emi levu. Chill ga start cheyyi and pick what matters most today.';
+    return 'You have no pending to-dos or next moves right now, Boss. Enjoy a clean slate today.';
   }
   const itemsText = pending
     .map((task, index) => {
@@ -144,33 +293,44 @@ export function buildPendingTasksScript(tasks: JarvisTask[]): string {
         task.category === 'next_move'
           ? 'Next move'
           : task.category === 'morning_briefing'
-            ? 'Morning briefing item'
+            ? 'Morning note'
             : 'To-do';
       return `${index + 1}. ${label}: ${task.text}.`;
     })
     .join(' ');
-  return `Ippudu nee pending list lo ${pending.length} item${pending.length === 1 ? '' : 's'} unnayi. ${itemsText}`;
+  return `You have ${pending.length} pending item${pending.length === 1 ? '' : 's'} on your list today, Boss. ${itemsText}`;
 }
 
 export function buildMorningScripts(
   weather: Pick<WeatherState, 'temp' | 'description' | 'place'>,
   tasks: JarvisTask[],
   tracks: Pick<AudioTrack, 'name'>[],
-  currentTrackIndex: number
+  currentTrackIndex: number,
+  now: Date = new Date(),
+  workspace?: {
+    events: Pick<CalendarEventItem, 'summary' | 'startIso' | 'isAllDay'>[];
+    messages: Pick<GmailMessageItem, 'from' | 'subject'>[];
+  }
 ): [string, string, string] {
+  const timeText = formatLiveClock(now, false);
+  const greeting = getTimeOfDayGreeting(now);
   const weatherLine =
     weather.temp === null
-      ? 'Local weather ippudu fetch avvaledu, kani bayata smooth ga untundi.'
-      : `${weather.place} lo ippudu ${weather.temp} degrees undi, ${weather.description.toLowerCase()}.`;
+      ? 'Local weather is currently unavailable, so step out prepared.'
+      : `It is currently ${weather.temp} degrees with ${weather.description.toLowerCase()} in ${weather.place}.`;
 
-  const step1 = `Good morning, Anji! Ela unnav? ${weatherLine} Fresh ga start cheddam, ready na?`;
+  const workspaceLine = workspace
+    ? buildWorkspaceBriefingSummary(workspace.events, workspace.messages)
+    : '';
+
+  const step1 = `Hi Boss, ${greeting.toLowerCase()}! It's ${timeText}. ${weatherLine}${workspaceLine ? ` ${workspaceLine}` : ''} Hope you have a nice day ahead!`;
   const step2 = buildPendingTasksScript(tasks);
 
   const activeTrack =
     tracks.length > 0 ? tracks[currentTrackIndex >= 0 && currentTrackIndex < tracks.length ? currentTrackIndex : 0] : null;
   const step3 = activeTrack
-    ? `Nee wake-up playlist start chestunna with ${activeTrack.name}. Have an awesome morning, Anji!`
-    : 'Nee wake-up playlist ready ga undi. Playlist tab lo konni favorite MP3s add cheste next time play chesta, Anji.';
+    ? `Starting your wake-up playlist with ${activeTrack.name}. Have an awesome day, Boss!`
+    : 'Your wake-up playlist is empty right now. Add a few favorite audio tracks in Playlist whenever you like, Boss.';
 
   return [step1, step2, step3];
 }
@@ -180,13 +340,13 @@ export function buildAlertScript(
   weather: Pick<WeatherState, 'temp' | 'description' | 'place'>,
   tasks: JarvisTask[]
 ): string {
-  const hour = now.getHours();
-  const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+  const greeting = getTimeOfDayGreeting(now);
+  const timeText = formatLiveClock(now, false);
   const weatherPart =
     weather.temp === null
-      ? 'Local weather update ippudu available ledu.'
-      : `${weather.place} lo ippudu ${weather.temp} degrees, ${weather.description.toLowerCase()}.`;
-  return `${greeting}, Anji! Idi nee scheduled Jarvis update. ${weatherPart} ${buildPendingTasksScript(tasks)}`;
+      ? 'Local weather is currently unavailable.'
+      : `It's ${weather.temp} degrees with ${weather.description.toLowerCase()} in ${weather.place}.`;
+  return `Hi Boss, ${greeting.toLowerCase()}! It's ${timeText} — here is your scheduled Jarvis update. ${weatherPart} ${buildPendingTasksScript(tasks)}`;
 }
 
 export function buildOfflineReply(
@@ -196,13 +356,13 @@ export function buildOfflineReply(
 ): string {
   const open = getOpenTasks(tasks);
   const weatherNote =
-    weather.temp !== null ? `${weather.place} lo ${weather.temp} degrees (${weather.description.toLowerCase()}). ` : '';
+    weather.temp !== null ? `It's ${weather.temp} degrees (${weather.description.toLowerCase()}) in ${weather.place}. ` : '';
   const taskNote =
     open.length > 0
-      ? `Neeku ${open.length} open item${open.length === 1 ? '' : 's'} unnayi — mundu "${open[0].text}" tho start cheyyi. `
-      : 'Open tasks emi levu, so oka clear priority pick chesuko. ';
-  const qHint = question.trim() ? `Nee question "${question.trim()}" kosam: ` : '';
-  return `Hey Anji! ${qHint}${weatherNote}${taskNote}Settings lo OpenRouter API key add cheste full AI answers kuda ista!`;
+      ? `You have ${open.length} open item${open.length === 1 ? '' : 's'} — I'd start with "${open[0].text}". `
+      : 'Your task list is completely clear right now. ';
+  const qHint = question.trim() ? `Regarding "${question.trim()}": ` : '';
+  return `Hi Boss! ${qHint}${weatherNote}${taskNote}Add your OpenRouter API key in Settings for full AI answers anytime.`;
 }
 
 export function createBriefingLog(title: string, script: string, now: Date = new Date()): BriefingLog {
@@ -279,9 +439,18 @@ export function generateBatScript(appUrl: string): string {
   const safeUrl = (appUrl || 'http://localhost:3000').replace(/["\r\n]/g, '');
   return [
     '@echo off',
-    'REM Jarvis PC Windows 11 Startup Helper',
+    'REM Jarvis PC Windows 11 Morning Auto-Start Helper',
     'REM Place this file inside: %APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup',
+    'REM Launches with hands-free audio so Jarvis greets you automatically between 5:00 AM and 9:00 AM.',
     `set "JARVIS_URL=${safeUrl}"`,
+    'if exist "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe" (',
+    '  start "" "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe" --autoplay-policy=no-user-gesture-required "%JARVIS_URL%"',
+    '  exit /b',
+    ')',
+    'if exist "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe" (',
+    '  start "" "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe" --autoplay-policy=no-user-gesture-required "%JARVIS_URL%"',
+    '  exit /b',
+    ')',
     'start "Jarvis PC" "%JARVIS_URL%"',
     '',
   ].join('\r\n');
@@ -290,10 +459,19 @@ export function generateBatScript(appUrl: string): string {
 export function generatePs1Script(appUrl: string): string {
   const safeUrl = (appUrl || 'http://localhost:3000').replace(/["`\r\n$]/g, '');
   return [
-    '# Jarvis PC Windows 11 Startup Helper',
+    '# Jarvis PC Windows 11 Morning Auto-Start Helper',
     '# Place a shortcut to this script in: "$env:APPDATA\\Microsoft\\Windows\\Start Menu\\Programs\\Startup"',
+    '# Launches with hands-free audio so Jarvis greets you automatically between 5:00 AM and 9:00 AM.',
     `$JarvisUrl = "${safeUrl}"`,
-    'Start-Process $JarvisUrl',
+    '$EdgePath = "${env:ProgramFiles(x86)}\\Microsoft\\Edge\\Application\\msedge.exe"',
+    '$ChromePath = "$env:ProgramFiles\\Google\\Chrome\\Application\\chrome.exe"',
+    'if (Test-Path $EdgePath) {',
+    '  Start-Process $EdgePath -ArgumentList "--autoplay-policy=no-user-gesture-required", $JarvisUrl',
+    '} elseif (Test-Path $ChromePath) {',
+    '  Start-Process $ChromePath -ArgumentList "--autoplay-policy=no-user-gesture-required", $JarvisUrl',
+    '} else {',
+    '  Start-Process $JarvisUrl',
+    '}',
     '',
   ].join('\r\n');
 }

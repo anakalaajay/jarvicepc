@@ -1,31 +1,73 @@
 import React, { useEffect, useState } from 'react';
 import {
   Check,
+  Cloud,
   Download,
   Eye,
   EyeOff,
+  LogOut,
+  MapPin,
   Monitor,
   Play,
   Plus,
+  RefreshCw,
+  Search,
   Shield,
   Sparkles,
   Volume2,
 } from 'lucide-react';
-import type { JarvisSettings, WeatherCityKey } from '../types/jarvis';
+import type {
+  CloudUserProfile,
+  CustomLocation,
+  JarvisSettings,
+  McpPlugin,
+  McpProvider,
+  StudioVoiceName,
+  VoiceEngine,
+  WeatherCityKey,
+} from '../types/jarvis';
 import {
   generateBatScript,
   generatePs1Script,
   OPENROUTER_MODELS,
+  STUDIO_VOICE_OPTIONS,
 } from '../utils/jarvisLogic';
 import { testOpenRouterConnection } from '../utils/openrouter';
+import { searchCities } from '../utils/weather';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { McpSettingsCard } from './McpSettingsCard';
 
 interface SettingsViewProps {
   settings: JarvisSettings;
   serverKeyConfigured: boolean;
+  cloudUser: CloudUserProfile | null;
+  authLoading: boolean;
+  syncingCloud: boolean;
+  mcpPlugins: McpPlugin[];
+  onSignIn: () => void;
+  onSignOut: () => void;
+  onSyncNow: () => Promise<void>;
   onSaveSettings: (next: JarvisSettings) => void;
-  onUpdateVoice: (partial: Pick<JarvisSettings, 'rate' | 'pitch'>) => void;
+  onUpdateVoice: (
+    partial: Partial<Pick<JarvisSettings, 'rate' | 'pitch' | 'voiceEngine' | 'studioVoice' | 'wakeWordEnabled'>>
+  ) => void;
   onTestVoice: () => void;
+  studioVoiceAvailable: boolean;
+  wakeWordSupported: boolean;
+  onAddMcpPlugin: (input: {
+    name: string;
+    provider: McpProvider;
+    serverUrl: string;
+    authHeaderName: string;
+    authToken: string;
+    toolName: string;
+    autoQueueMoves: boolean;
+  }) => Promise<void>;
+  onTestMcpPlugin: (id: string) => Promise<void>;
+  onSyncMcpPlugin: (id: string) => Promise<void>;
+  onToggleMcpPlugin: (id: string, enabled: boolean) => Promise<void>;
+  onDeleteMcpPlugin: (id: string) => Promise<void>;
+  onRotateMcpToken: () => Promise<string | null>;
   onNotify: (message: string) => void;
 }
 
@@ -44,14 +86,36 @@ function triggerFileDownload(filename: string, content: string) {
 export const SettingsView: React.FC<SettingsViewProps> = ({
   settings,
   serverKeyConfigured,
+  cloudUser,
+  authLoading,
+  syncingCloud,
+  mcpPlugins,
+  onSignIn,
+  onSignOut,
+  onSyncNow,
   onSaveSettings,
   onUpdateVoice,
   onTestVoice,
+  studioVoiceAvailable,
+  wakeWordSupported,
+  onAddMcpPlugin,
+  onTestMcpPlugin,
+  onSyncMcpPlugin,
+  onToggleMcpPlugin,
+  onDeleteMcpPlugin,
+  onRotateMcpToken,
   onNotify,
 }) => {
   const [apiKey, setApiKey] = useState(settings.apiKey);
   const [model, setModel] = useState(settings.model);
   const [city, setCity] = useState<WeatherCityKey>(settings.city);
+  const [customLocation, setCustomLocation] = useState<CustomLocation | undefined>(
+    settings.customLocation
+  );
+  const [cityQuery, setCityQuery] = useState(settings.customLocation?.label || '');
+  const [cityResults, setCityResults] = useState<CustomLocation[]>([]);
+  const [searchingCity, setSearchingCity] = useState(false);
+  const [cityError, setCityError] = useState('');
   const [showKey, setShowKey] = useState(false);
   const [savedNotice, setSavedNotice] = useState('');
   const [testingOpenRouter, setTestingOpenRouter] = useState(false);
@@ -66,7 +130,45 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setApiKey(settings.apiKey);
     setModel(settings.model);
     setCity(settings.city);
-  }, [settings.apiKey, settings.model, settings.city]);
+    setCustomLocation(settings.customLocation);
+  }, [settings.apiKey, settings.model, settings.city, settings.customLocation]);
+
+  const handleCitySearch = async () => {
+    const q = cityQuery.trim();
+    if (q.length < 2) {
+      setCityError('Enter at least 2 letters to search your city or town.');
+      return;
+    }
+    setSearchingCity(true);
+    setCityError('');
+    try {
+      const results = await searchCities(q);
+      setCityResults(results);
+      if (results.length === 0) {
+        setCityError(`No matching place found for "${q}". Try a nearby city name.`);
+      }
+    } catch {
+      setCityError('Could not search cities right now. Check your connection.');
+    } finally {
+      setSearchingCity(false);
+    }
+  };
+
+  const handleSelectCustomCity = (loc: CustomLocation) => {
+    setCustomLocation(loc);
+    setCityQuery(loc.label);
+    setCityResults([]);
+    setCityError('');
+    setCity('custom');
+    onSaveSettings({
+      ...settings,
+      apiKey: apiKey.trim(),
+      model,
+      city: 'custom',
+      customLocation: loc,
+    });
+    setSavedNotice(`Weather set to ${loc.label} ✓`);
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -75,6 +177,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       apiKey: apiKey.trim(),
       model,
       city,
+      customLocation,
     });
     setSavedNotice('Saved on this device ✓');
     setTestResult(null);
@@ -149,55 +252,138 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       : 'Stored privately';
 
   return (
-    <section aria-label="Settings and setup" className="animate-view-enter">
-      {/* Page Intro */}
-      <div className="mt-4 mb-6 px-0.5">
-        <div className="flex items-center gap-[9px] text-[10px] font-bold tracking-[1.45px] text-[#7d91a3]">
-          <span className="h-px w-[22px] bg-[#63bdb6]" aria-hidden="true" />
-          YOUR ASSISTANT, YOUR RULES
-        </div>
-        <h1 className="font-heading mt-[11px] mb-[7px] text-[clamp(29px,3.5vw,41px)] leading-[1.2] font-semibold tracking-[-1.6px] text-[#25384c]">
-          Make Jarvis <span className="text-[#56aaa7]">your own.</span>
+    <section aria-label="Settings and setup">
+      {/* Editorial Page Intro */}
+      <div className="mb-8 border-b border-[#0f172a]/10 pb-6">
+        <p className="m-0 font-body text-[12px] font-medium text-[hsl(215,25%,32%)]">
+          Your assistant, your rules
+        </p>
+        <h1 className="font-display mt-2 mb-1.5 text-[42px] leading-[0.98] font-normal tracking-[-0.03em] text-[#0f172a] sm:text-[54px]">
+          Make Jarvis <em className="not-italic">your own.</em>
         </h1>
-        <p className="m-0 text-[13.5px] text-[#7f8ea0]">
+        <p className="m-0 font-body text-[15px] leading-[1.6] text-[hsl(215,25%,32%)]">
           A few thoughtful settings to get everything feeling right.
         </p>
       </div>
 
+      {/* Account & Cloud Sync Card */}
+      <article
+        aria-label="Account and cloud sync"
+        data-testid="account-sync-card"
+        className="glass-panel mb-6 flex flex-wrap items-center justify-between gap-4 p-6 sm:p-7"
+      >
+        <div className="flex items-center gap-4">
+          {cloudUser?.photoUrl ? (
+            <img
+              src={cloudUser.photoUrl}
+              alt={cloudUser.displayName || cloudUser.email}
+              referrerPolicy="no-referrer"
+              className="h-11 w-11 shrink-0 rounded-full border border-white/80 object-cover"
+            />
+          ) : (
+            <div className="grid h-11 w-11 shrink-0 place-items-center rounded-full border border-[#0f172a]/12 bg-white/80 text-[#0f172a]">
+              <Cloud className="h-5 w-5" />
+            </div>
+          )}
+          <div>
+            <span className="block font-body text-[11.5px] font-medium text-[hsl(215,25%,32%)]">
+              Account &amp; cloud sync
+            </span>
+            <h2 className="font-display mt-0.5 mb-0 text-[26px] leading-tight font-normal tracking-[-0.02em] text-[#0f172a]">
+              {cloudUser
+                ? `Signed in as ${cloudUser.displayName || cloudUser.email}`
+                : 'Sign in to sync your Jarvis workspace'}
+            </h2>
+            <p className="mt-1 mb-0 font-body text-[13px] text-[hsl(215,25%,32%)]">
+              {cloudUser
+                ? `${cloudUser.email} · Tasks, briefings, alerts, and MCP sync queue stay backed up to your account.`
+                : 'Sign in with Google so any user can securely save tasks, voice preferences, scheduled alerts, and MCP feeds across devices.'}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          {cloudUser ? (
+            <>
+              <button
+                type="button"
+                disabled={syncingCloud}
+                onClick={() => void onSyncNow()}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[#0f172a]/15 bg-white/80 px-4 font-body text-[12.5px] font-medium text-[#0f172a] transition-transform duration-200 hover:scale-[1.02] hover:bg-white disabled:opacity-60"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${syncingCloud ? 'animate-spin' : ''}`} />
+                <span>{syncingCloud ? 'Syncing…' : 'Sync now'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onSignOut}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[#0f172a]/15 bg-white/65 px-4 font-body text-[12.5px] font-medium text-[hsl(215,25%,32%)] transition-colors hover:bg-white hover:text-[#0f172a]"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span>Sign out</span>
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              disabled={authLoading}
+              onClick={onSignIn}
+              data-testid="settings-sign-in"
+              className="inline-flex h-[44px] items-center gap-3 rounded-full border border-[#747775]/40 bg-white px-5 font-body text-[13.5px] font-medium text-[#1f1f1f] shadow-sm transition-transform duration-200 hover:scale-[1.03] hover:bg-[#f8fafc] disabled:opacity-60"
+            >
+              <svg
+                version="1.1"
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 48 48"
+                className="block h-[18px] w-[18px] shrink-0"
+                aria-hidden="true"
+              >
+                <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+                <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+                <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+                <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+                <path fill="none" d="M0 0h48v48H0z" />
+              </svg>
+              <span>{authLoading ? 'Signing in…' : 'Sign in with Google'}</span>
+            </button>
+          )}
+        </div>
+      </article>
+
       {/* Top 2-Column Grid */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1.15fr_0.85fr]">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1.15fr_0.85fr]">
         {/* OpenRouter AI Card */}
-        <article className="glass-panel p-5">
-          <div className="flex flex-wrap items-start gap-3">
-            <div className="grid h-[36px] w-[36px] shrink-0 place-items-center rounded-[12px] bg-[#eee9fb] text-[#8e74b8]">
+        <article className="glass-panel p-6 sm:p-7">
+          <div className="flex flex-wrap items-start gap-3.5">
+            <div className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-[#0f172a]/12 bg-white/80 text-[#0f172a]">
               <Sparkles className="h-4 w-4" />
             </div>
             <div className="min-w-0 flex-1">
-              <span className="block text-[9.5px] font-bold tracking-[1.45px] text-[#91a0b1]">
-                AI CONNECTION
+              <span className="block font-body text-[11.5px] font-medium text-[hsl(215,25%,32%)]">
+                AI connection
               </span>
-              <h2 className="font-heading mt-0.5 text-[16px] font-semibold text-[#3e5367]">
+              <h2 className="font-display mt-0.5 mb-0 text-[26px] leading-tight font-normal tracking-[-0.02em] text-[#0f172a]">
                 OpenRouter
               </h2>
-              <p className="mt-1 text-[11.5px] text-[#8898a6]">
-                Connect your OpenRouter key for Tenglish morning briefings and Ask Jarvis answers.
+              <p className="mt-1 mb-0 font-body text-[13px] text-[hsl(215,25%,32%)]">
+                Connect your OpenRouter key for natural English morning greetings and Ask Jarvis answers.
               </p>
             </div>
-            <span className="inline-flex items-center gap-1 rounded-[8px] bg-[#eaf5ef] px-2.5 py-1 text-[10px] font-semibold whitespace-nowrap text-[#5e8f7a]">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#0f172a]/12 bg-white/80 px-3 py-1 font-body text-[11.5px] font-medium whitespace-nowrap text-[#0f172a]">
               <Shield className="h-3 w-3" />
               {keyBadgeLabel}
             </span>
           </div>
 
-          <form onSubmit={handleSubmit} className="mt-5 grid gap-3">
+          <form onSubmit={handleSubmit} className="mt-6 grid gap-4">
             <div>
               <label
                 htmlFor="openrouter-api-key"
-                className="mb-1.5 block text-[11.5px] font-bold text-[#5e7284]"
+                className="mb-1.5 block font-body text-[12.5px] font-medium text-[#0f172a]"
               >
                 OpenRouter API key
               </label>
-              <div className="flex h-[41px] items-center rounded-[10px] border border-[#d4e1e9]/90 bg-white/65 px-2.5">
+              <div className="flex h-[44px] items-center rounded-full border border-[#0f172a]/15 bg-white/80 px-4">
                 <input
                   id="openrouter-api-key"
                   type={showKey ? 'text' : 'password'}
@@ -213,30 +399,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       : 'sk-or-v1-…'
                   }
                   autoComplete="off"
-                  className="min-w-0 flex-1 bg-transparent text-[12px] text-[#40566a] placeholder-[#9eaab6] focus:outline-none"
+                  className="min-w-0 flex-1 bg-transparent font-body text-[13px] text-[#0f172a] placeholder-[#64748b] focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={() => setShowKey((prev) => !prev)}
                   aria-label={showKey ? 'Hide API key' : 'Show API key'}
-                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold text-[#449d99] hover:bg-white/70"
+                  className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-body text-[12px] font-medium text-[#0f172a] hover:bg-[#0f172a]/8"
                 >
                   {showKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                   <span>{showKey ? 'Hide' : 'Show'}</span>
                 </button>
               </div>
-              <small className="mt-1 block text-[10.5px] leading-relaxed text-[#909eaa]">
+              <small className="mt-1.5 block font-body text-[11.5px] leading-relaxed text-[hsl(215,25%,32%)]">
                 {serverKeyConfigured
                   ? 'Server OPENROUTER_API_KEY is active. You can also save a personal browser key above to override it.'
                   : "Your key stays in this browser's local storage (or set OPENROUTER_API_KEY in Secrets) and is only sent to OpenRouter."}
               </small>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
               <div>
                 <label
                   htmlFor="model-select"
-                  className="mb-1.5 block text-[11.5px] font-bold text-[#5e7284]"
+                  className="mb-1.5 block font-body text-[12.5px] font-medium text-[#0f172a]"
                 >
                   Preferred model
                 </label>
@@ -247,7 +433,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     setModel(e.target.value);
                     setSavedNotice('');
                   }}
-                  className="h-[41px] w-full rounded-[10px] border border-[#d4e1e9]/90 bg-white/65 px-2.5 text-[12px] text-[#40566a]"
+                  className="h-[44px] w-full rounded-full border border-[#0f172a]/15 bg-white/80 px-4 font-body text-[13px] text-[#0f172a]"
                 >
                   {OPENROUTER_MODELS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
@@ -260,7 +446,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div>
                 <label
                   htmlFor="city-select"
-                  className="mb-1.5 block text-[11.5px] font-bold text-[#5e7284]"
+                  className="mb-1.5 block font-body text-[12.5px] font-medium text-[#0f172a]"
                 >
                   Weather location
                 </label>
@@ -271,19 +457,94 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     setCity(e.target.value as WeatherCityKey);
                     setSavedNotice('');
                   }}
-                  className="h-[41px] w-full rounded-[10px] border border-[#d4e1e9]/90 bg-white/65 px-2.5 text-[12px] text-[#40566a]"
+                  className="h-[44px] w-full rounded-full border border-[#0f172a]/15 bg-white/80 px-4 font-body text-[13px] text-[#0f172a]"
                 >
                   <option value="guntur">Guntur, India</option>
                   <option value="hyderabad">Hyderabad, India</option>
-                  <option value="auto">Use browser location</option>
+                  <option value="custom">
+                    {customLocation ? `Custom: ${customLocation.label}` : 'Search exact city / town…'}
+                  </option>
+                  <option value="auto">Browser GPS location</option>
                 </select>
               </div>
             </div>
 
-            <div className="mt-1 flex flex-wrap items-center gap-2.5">
+            {city === 'custom' && (
+              <div className="rounded-2xl border border-white/85 bg-white/68 p-4">
+                <label
+                  htmlFor="city-search-input"
+                  className="mb-1.5 block font-body text-[12px] font-medium text-[#0f172a]"
+                >
+                  Search your exact city or town
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    id="city-search-input"
+                    type="text"
+                    value={cityQuery}
+                    onChange={(e) => setCityQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void handleCitySearch();
+                      }
+                    }}
+                    placeholder="e.g. Vijayawada, Tenali, Visakhapatnam…"
+                    className="h-[40px] min-w-0 flex-1 rounded-full border border-[#0f172a]/15 bg-white/90 px-4 font-body text-[13px] text-[#0f172a] placeholder-[#64748b]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleCitySearch()}
+                    disabled={searchingCity}
+                    className="primary-cta inline-flex h-[40px] shrink-0 items-center gap-1.5 px-4 font-body text-[12.5px] font-medium disabled:opacity-60"
+                  >
+                    <Search className="h-3.5 w-3.5" />
+                    <span>{searchingCity ? 'Searching…' : 'Find'}</span>
+                  </button>
+                </div>
+
+                {cityError && (
+                  <p className="mt-2 mb-0 font-body text-[12px] text-[#b4505b]">{cityError}</p>
+                )}
+
+                {cityResults.length > 0 && (
+                  <div
+                    data-testid="city-search-results"
+                    className="mt-2.5 divide-y divide-[#0f172a]/10 overflow-hidden rounded-xl border border-[#0f172a]/12 bg-white/92"
+                  >
+                    {cityResults.map((loc) => (
+                      <button
+                        key={`${loc.label}-${loc.lat}-${loc.lon}`}
+                        type="button"
+                        onClick={() => handleSelectCustomCity(loc)}
+                        className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left font-body text-[13px] text-[#0f172a] transition-colors hover:bg-[#0f172a]/5"
+                      >
+                        <MapPin className="h-3.5 w-3.5 shrink-0 text-[#0f172a]" />
+                        <span className="truncate font-medium">{loc.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {customLocation && cityResults.length === 0 && (
+                  <small className="mt-2 block font-body text-[11.5px] text-[hsl(215,25%,32%)]">
+                    Active exact location: {customLocation.label} ({customLocation.lat.toFixed(2)}°,{' '}
+                    {customLocation.lon.toFixed(2)}°)
+                  </small>
+                )}
+              </div>
+            )}
+
+            {city === 'auto' && (
+              <small className="-mt-1 block font-body text-[11.5px] leading-relaxed text-[hsl(215,25%,32%)]">
+                Desktop PCs without built-in GPS often report your internet provider&apos;s city. For 100% exact weather, pick <strong className="font-medium text-[#0f172a]">Search exact city / town</strong> above.
+              </small>
+            )}
+
+            <div className="mt-1 flex flex-wrap items-center gap-3">
               <button
                 type="submit"
-                className="primary-cta inline-flex min-h-[40px] items-center gap-1.5 rounded-[11px] px-4 text-[12px] font-bold whitespace-nowrap"
+                className="primary-cta inline-flex min-h-[42px] items-center gap-1.5 px-5 font-body text-[13px] font-medium whitespace-nowrap"
               >
                 <span>Save AI settings</span>
                 <Check className="h-3.5 w-3.5" />
@@ -293,7 +554,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 type="button"
                 onClick={() => void handleTestOpenRouter()}
                 disabled={testingOpenRouter}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-[11px] border border-[#5baba8]/30 bg-white/70 px-3.5 text-[11.5px] font-bold whitespace-nowrap text-[#449692] transition-colors hover:bg-[#e8f6f2] disabled:opacity-60"
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full border border-[#0f172a]/15 bg-white/80 px-4 font-body text-[12.5px] font-medium whitespace-nowrap text-[#0f172a] transition-transform duration-200 hover:scale-[1.02] hover:bg-white disabled:opacity-60"
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 <span>
@@ -306,7 +567,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </button>
 
               {savedNotice && (
-                <span data-testid="settings-saved" className="text-[11.5px] font-semibold text-[#489f86]">
+                <span data-testid="settings-saved" className="font-body text-[12.5px] font-medium text-[#0f172a]">
                   {savedNotice}
                 </span>
               )}
@@ -315,10 +576,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {testResult && (
               <div
                 data-testid="openrouter-test-result"
-                className={`rounded-[10px] px-3 py-2 text-[11.5px] leading-relaxed ${
+                className={`rounded-xl border px-3.5 py-2.5 font-body text-[12.5px] leading-relaxed ${
                   testResult.ok
-                    ? 'bg-[#e7f6f1] text-[#367d6a]'
-                    : 'bg-[#fdf1f2] text-[#b4505b]'
+                    ? 'border-[#0f172a]/12 bg-white/85 text-[#0f172a]'
+                    : 'border-[#b4505b]/25 bg-[#fdf1f2]/90 text-[#9f3d48]'
                 }`}
               >
                 {testResult.text}
@@ -328,37 +589,144 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </article>
 
         {/* Voice Settings Card */}
-        <article className="glass-panel flex flex-col justify-between p-5">
+        <article className="glass-panel flex flex-col justify-between p-6 sm:p-7">
           <div>
-            <div className="flex items-start gap-3">
-              <div className="grid h-[36px] w-[36px] shrink-0 place-items-center rounded-[12px] bg-[#def3ec] text-[#48a18a]">
+            <div className="flex items-start gap-3.5">
+              <div className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-[#0f172a]/12 bg-white/80 text-[#0f172a]">
                 <Volume2 className="h-4 w-4" />
               </div>
               <div>
-                <span className="block text-[9.5px] font-bold tracking-[1.45px] text-[#91a0b1]">
-                  MAKE IT SOUND RIGHT
+                <span className="block font-body text-[11.5px] font-medium text-[hsl(215,25%,32%)]">
+                  Make it sound right
                 </span>
-                <h2 className="font-heading mt-0.5 text-[16px] font-semibold text-[#3e5367]">
+                <h2 className="font-display mt-0.5 mb-0 text-[26px] leading-tight font-normal tracking-[-0.02em] text-[#0f172a]">
                   Jarvis voice
                 </h2>
-                <p className="mt-1 text-[11.5px] text-[#8898a6]">
+                <p className="mt-1 mb-0 font-body text-[13px] text-[hsl(215,25%,32%)]">
                   Fine-tune how your assistant speaks aloud.
                 </p>
               </div>
             </div>
 
             <div className="mt-6 space-y-5">
+              {/* Voice Engine Choice */}
+              <div>
+                <span className="mb-2 block font-body text-[12.5px] font-medium text-[#0f172a]">
+                  Voice engine
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      {
+                        id: 'studio' as VoiceEngine,
+                        label: 'Studio AI Voice',
+                        sub: studioVoiceAvailable ? 'Natural neural speech' : 'Auto fallback offline',
+                      },
+                      {
+                        id: 'browser' as VoiceEngine,
+                        label: 'Browser Voice',
+                        sub: 'Instant offline speech',
+                      },
+                    ]
+                  ).map((opt) => {
+                    const active = (settings.voiceEngine ?? 'studio') === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onUpdateVoice({ voiceEngine: opt.id })}
+                        aria-pressed={active}
+                        data-testid={`voice-engine-${opt.id}`}
+                        className={`rounded-2xl border px-3.5 py-2.5 text-left transition-colors ${
+                          active
+                            ? 'border-black bg-black text-white'
+                            : 'border-[#0f172a]/15 bg-white/75 text-[#0f172a] hover:bg-white'
+                        }`}
+                      >
+                        <b className="block font-body text-[12.5px] font-medium">{opt.label}</b>
+                        <small
+                          className={`mt-0.5 block font-body text-[11px] ${
+                            active ? 'text-white/75' : 'text-[hsl(215,25%,32%)]'
+                          }`}
+                        >
+                          {opt.sub}
+                        </small>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Studio Voice Persona */}
+              {(settings.voiceEngine ?? 'studio') === 'studio' && (
+                <div>
+                  <label
+                    htmlFor="studio-voice-select"
+                    className="mb-1.5 block font-body text-[12.5px] font-medium text-[#0f172a]"
+                  >
+                    Studio voice persona
+                  </label>
+                  <select
+                    id="studio-voice-select"
+                    value={settings.studioVoice || 'Charon'}
+                    onChange={(e) =>
+                      onUpdateVoice({ studioVoice: e.target.value as StudioVoiceName })
+                    }
+                    className="h-[42px] w-full rounded-full border border-[#0f172a]/15 bg-white/80 px-4 font-body text-[13px] text-[#0f172a]"
+                  >
+                    {STUDIO_VOICE_OPTIONS.map((v) => (
+                      <option key={v.value} value={v.value}>
+                        {v.label} · {v.tone}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {/* Always-listening Hey Jarvis Toggle */}
+              <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#0f172a]/10 bg-white/65 px-4 py-3">
+                <div>
+                  <b className="block font-body text-[12.5px] font-medium text-[#0f172a]">
+                    Always listening (&ldquo;Hey Jarvis&rdquo;)
+                  </b>
+                  <small className="font-body text-[11.5px] text-[hsl(215,25%,32%)]">
+                    {wakeWordSupported
+                      ? 'Hands-free commands · auto-pauses when Jarvis talks'
+                      : 'Speech Recognition not supported in this browser'}
+                  </small>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  disabled={!wakeWordSupported}
+                  aria-checked={Boolean(settings.wakeWordEnabled)}
+                  aria-label="Enable always listening Hey Jarvis wake word"
+                  onClick={() =>
+                    onUpdateVoice({ wakeWordEnabled: !settings.wakeWordEnabled })
+                  }
+                  className={`relative inline-flex h-[24px] w-[44px] shrink-0 cursor-pointer items-center rounded-full transition-colors disabled:opacity-40 ${
+                    settings.wakeWordEnabled ? 'bg-black' : 'bg-[#cbd5e1]'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow-sm transition-transform ${
+                      settings.wakeWordEnabled ? 'translate-x-[23px]' : 'translate-x-[3px]'
+                    }`}
+                  />
+                </button>
+              </div>
+
               <div>
                 <div className="flex items-center justify-between">
                   <label
                     htmlFor="voice-rate"
-                    className="text-[11.5px] font-bold text-[#5e7284]"
+                    className="font-body text-[12.5px] font-medium text-[#0f172a]"
                   >
                     Speaking rate
                   </label>
                   <output
                     htmlFor="voice-rate"
-                    className="tabular-nums text-[12px] font-bold text-[#499e9a]"
+                    className="tabular-nums font-body text-[13px] font-medium text-[#0f172a]"
                   >
                     {settings.rate.toFixed(1)}×
                   </output>
@@ -375,7 +743,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   }
                   className="jarvis-slider mt-2.5 h-1.5 w-full cursor-pointer"
                 />
-                <div className="mt-1 flex justify-between text-[10px] text-[#96a4b0]">
+                <div className="mt-1.5 flex justify-between font-body text-[11px] text-[hsl(215,25%,32%)]">
                   <span>Slower</span>
                   <span>Faster</span>
                 </div>
@@ -385,13 +753,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div className="flex items-center justify-between">
                   <label
                     htmlFor="voice-pitch"
-                    className="text-[11.5px] font-bold text-[#5e7284]"
+                    className="font-body text-[12.5px] font-medium text-[#0f172a]"
                   >
                     Voice pitch
                   </label>
                   <output
                     htmlFor="voice-pitch"
-                    className="tabular-nums text-[12px] font-bold text-[#499e9a]"
+                    className="tabular-nums font-body text-[13px] font-medium text-[#0f172a]"
                   >
                     {settings.pitch.toFixed(1)}
                   </output>
@@ -408,7 +776,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   }
                   className="jarvis-slider mt-2.5 h-1.5 w-full cursor-pointer"
                 />
-                <div className="mt-1 flex justify-between text-[10px] text-[#96a4b0]">
+                <div className="mt-1.5 flex justify-between font-body text-[11px] text-[hsl(215,25%,32%)]">
                   <span>Lower</span>
                   <span>Higher</span>
                 </div>
@@ -419,7 +787,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <button
             type="button"
             onClick={onTestVoice}
-            className="mt-6 inline-flex min-h-[40px] w-fit items-center gap-2 rounded-[10px] border border-[#5baba8]/30 bg-white/65 px-4 text-[11.5px] font-bold text-[#479693] transition-colors hover:bg-[#e8f6f2]"
+            className="mt-7 inline-flex min-h-[42px] w-fit items-center gap-2 rounded-full border border-[#0f172a]/15 bg-white/80 px-5 font-body text-[12.5px] font-medium text-[#0f172a] transition-transform duration-200 hover:scale-[1.02] hover:bg-white"
           >
             <Play className="h-3.5 w-3.5 fill-current" />
             <span>Test Jarvis voice</span>
@@ -427,21 +795,35 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </article>
       </div>
 
+      {/* MCP Plugins & Claude / ChatGPT Sync Card */}
+      <McpSettingsCard
+        plugins={mcpPlugins}
+        cloudUser={cloudUser}
+        onAddPlugin={onAddMcpPlugin}
+        onTestPlugin={onTestMcpPlugin}
+        onSyncPlugin={onSyncMcpPlugin}
+        onTogglePlugin={onToggleMcpPlugin}
+        onDeletePlugin={onDeleteMcpPlugin}
+        onRotateMcpToken={onRotateMcpToken}
+        onSignIn={onSignIn}
+        onNotify={onNotify}
+      />
+
       {/* Windows 11 Desktop Setup Card */}
-      <article className="glass-panel windows-card-surface relative mt-4 flex items-start gap-4 overflow-hidden p-5">
-        <div className="grid h-[38px] w-[38px] shrink-0 place-items-center rounded-[12px] bg-[#e4edf9] text-[#6d91bf]">
+      <article className="glass-panel windows-card-surface relative mt-6 flex items-start gap-4 overflow-hidden p-6 sm:p-7">
+        <div className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-[#0f172a]/12 bg-white/80 text-[#0f172a]">
           <Monitor className="h-5 w-5" />
         </div>
 
         <div className="relative z-10 min-w-0 flex-1">
-          <span className="block text-[9.5px] font-bold tracking-[1.45px] text-[#91a0b1]">
-            TAKE JARVIS WITH YOU
+          <span className="block font-body text-[11.5px] font-medium text-[hsl(215,25%,32%)]">
+            Take Jarvis with you
           </span>
-          <h2 className="font-heading mt-1 mb-1.5 text-[16px] font-semibold text-[#3d5368]">
+          <h2 className="font-display mt-0.5 mb-1.5 text-[26px] leading-tight font-normal tracking-[-0.02em] text-[#0f172a]">
             Your Windows 11 desktop setup
           </h2>
-          <p className="m-0 max-w-[650px] text-[12px] leading-relaxed text-[#7f8f9e]">
-            Install Jarvis PC as a standalone PWA from Edge or Chrome for a distraction-free Windows 11 desktop experience. Download a startup helper script below to launch Jarvis automatically when Windows boots.
+          <p className="m-0 max-w-[680px] font-body text-[13px] leading-relaxed text-[hsl(215,25%,32%)]">
+            Install Jarvis PC as a standalone PWA from Edge or Chrome for a distraction-free Windows 11 desktop experience. Download a startup helper script below to auto-launch Jarvis with hands-free audio so it greets you aloud automatically between 5:00 AM and 9:00 AM on boot.
           </p>
 
           <div className="mt-4 flex flex-wrap items-center gap-3">
@@ -449,7 +831,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <button
                 type="button"
                 onClick={handleInstallClick}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-[10px] border border-[#5baba8]/30 bg-white/75 px-3.5 text-[11.5px] font-bold text-[#449692] transition-colors hover:bg-[#e8f6f2]"
+                className="primary-cta inline-flex min-h-[40px] items-center gap-1.5 px-4 font-body text-[12.5px] font-medium"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>Install Jarvis PC</span>
@@ -459,7 +841,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <button
               type="button"
               onClick={handleDownloadBat}
-              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-[11.5px] font-semibold text-[#479693] transition-colors hover:bg-white/60 hover:underline"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[#0f172a]/15 bg-white/80 px-4 font-body text-[12.5px] font-medium text-[#0f172a] transition-transform duration-200 hover:scale-[1.02] hover:bg-white"
             >
               <span>Download startup helper (.bat)</span>
               <Download className="h-3.5 w-3.5" />
@@ -468,26 +850,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <button
               type="button"
               onClick={handleDownloadPs1}
-              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-[11.5px] font-semibold text-[#479693] transition-colors hover:bg-white/60 hover:underline"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[#0f172a]/15 bg-white/80 px-4 font-body text-[12.5px] font-medium text-[#0f172a] transition-transform duration-200 hover:scale-[1.02] hover:bg-white"
             >
               <span>PowerShell script (.ps1)</span>
               <Download className="h-3.5 w-3.5" />
             </button>
           </div>
 
-          <small className="mt-2.5 block text-[10.5px] text-[#8d9ca8]">{installHint}</small>
+          <small className="mt-3 block font-body text-[12px] text-[hsl(215,25%,32%)]">{installHint}</small>
         </div>
 
         <Sparkles
           aria-hidden="true"
-          className="pointer-events-none absolute top-4 right-6 hidden h-20 w-20 text-[#5ab7ae]/12 sm:block"
+          className="pointer-events-none absolute top-4 right-6 hidden h-20 w-20 text-[#0f172a]/[0.06] sm:block"
         />
       </article>
 
-      <div className="mt-4 flex items-center justify-center gap-2 text-center text-[11px] text-[#8b9aa8]">
-        <Shield className="h-3.5 w-3.5 shrink-0 text-[#55aaa5]" />
+      <div className="mt-5 flex items-center justify-center gap-2 text-center font-body text-[12px] text-[hsl(215,25%,32%)]">
+        <Shield className="h-3.5 w-3.5 shrink-0 text-[#0f172a]" />
         <span>
-          Your tasks, settings, and audio files stay on this device. Local audio tracks are never uploaded.
+          {cloudUser
+            ? 'Your tasks, briefings, alerts, and MCP queue sync privately to your signed-in account. Local MP3 tracks stay on this device.'
+            : 'Sign in with Google to sync your tasks, alerts, and MCP feed across devices. Local audio files are never uploaded.'}
         </span>
       </div>
     </section>

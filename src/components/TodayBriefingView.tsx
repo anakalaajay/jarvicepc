@@ -7,32 +7,54 @@ import {
   CloudRain,
   CloudSnow,
   Clock,
+  ListChecks,
+  Music2,
   Play,
   RefreshCw,
-  Sparkles,
   Square,
   Sun,
   SunMedium,
+  Volume2,
 } from 'lucide-react';
 import type {
   BriefingLog,
+  FocusMode,
+  FocusStats,
   JarvisTask,
   JarvisView,
   RoutineStepStatus,
   WeatherIconKind,
   WeatherState,
+  WorkspaceBriefingState,
 } from '../types/jarvis';
+import {
+  formatLiveClock,
+  getLocalDateKey,
+  isInMorningAutoWindow,
+} from '../utils/jarvisLogic';
+import { WorkspaceBriefingCard } from './WorkspaceBriefingCard';
+import { FocusTimerCard } from './FocusTimerCard';
 
 interface TodayBriefingViewProps {
+  now: Date;
   dayNumber: string;
   weather: WeatherState;
   onRefreshWeather: () => void;
   firstNextMove?: JarvisTask;
+  openTaskCount: number;
+  trackCount: number;
+  isPlayingMusic: boolean;
   onNavigate: (view: JarvisView) => void;
   routineRunning: boolean;
   routineSteps: [RoutineStepStatus, RoutineStepStatus, RoutineStepStatus];
   onRunRoutine: () => void;
   onStopRoutine: () => void;
+  autoMorningGreet: boolean;
+  onToggleAutoMorningGreet: (enabled: boolean) => void;
+  lastAutoGreetDate: string;
+  lastAutoGreetTime: string;
+  autoplayBlockedPending: boolean;
+  onPlayPendingAutoGreet: () => void;
   logs: BriefingLog[];
   onReplayScript: (script: string) => void;
   onAskJarvis: (question: string) => Promise<void>;
@@ -40,42 +62,63 @@ interface TodayBriefingViewProps {
   askLoading: boolean;
   openRouterConnected: boolean;
   activeModel: string;
+  userName: string;
+  isSignedIn: boolean;
+  workspace: WorkspaceBriefingState;
+  authLoading: boolean;
+  onConnectGoogle: () => void;
+  onRefreshWorkspace: () => void;
+  onSpeakAgenda: () => void;
+  focusMode: FocusMode;
+  focusDurationMin: number;
+  focusRemainingSec: number;
+  focusRunning: boolean;
+  focusStats: FocusStats;
+  nightReviewDoneToday: boolean;
+  onSelectFocusPreset: (minutes: number, mode: FocusMode) => void;
+  onToggleFocusRun: () => void;
+  onResetFocus: () => void;
+  onOpenNightReview: () => void;
 }
 
-const STEP_META = [
-  { num: '01', title: 'Good morning, Anji', subtitle: 'Weather & a warm hello' },
-  { num: '02', title: "Today's priorities", subtitle: 'Your tasks & next moves' },
-  { num: '03', title: 'Wake-up playlist', subtitle: 'Your personal soundtrack' },
-];
-
 function WeatherSymbol({ kind }: { kind: WeatherIconKind }) {
-  const baseClass = 'h-7 w-7 text-[#e6b45a]';
+  const baseClass = 'h-6 w-6 text-[#0f172a]';
   switch (kind) {
     case 'sun':
       return <Sun className={baseClass} />;
     case 'partly':
       return <SunMedium className={baseClass} />;
     case 'rain':
-      return <CloudRain className="h-7 w-7 text-[#67a7d6]" />;
+      return <CloudRain className={baseClass} />;
     case 'storm':
-      return <CloudLightning className="h-7 w-7 text-[#8e85d6]" />;
+      return <CloudLightning className={baseClass} />;
     case 'snow':
-      return <CloudSnow className="h-7 w-7 text-[#7fb7e2]" />;
+      return <CloudSnow className={baseClass} />;
     default:
-      return <Cloud className="h-7 w-7 text-[#93abc0]" />;
+      return <Cloud className={baseClass} />;
   }
 }
 
 export const TodayBriefingView: React.FC<TodayBriefingViewProps> = ({
+  now,
   dayNumber,
   weather,
   onRefreshWeather,
   firstNextMove,
+  openTaskCount,
+  trackCount,
+  isPlayingMusic,
   onNavigate,
   routineRunning,
   routineSteps,
   onRunRoutine,
   onStopRoutine,
+  autoMorningGreet,
+  onToggleAutoMorningGreet,
+  lastAutoGreetDate,
+  lastAutoGreetTime,
+  autoplayBlockedPending,
+  onPlayPendingAutoGreet,
   logs,
   onReplayScript,
   onAskJarvis,
@@ -83,8 +126,56 @@ export const TodayBriefingView: React.FC<TodayBriefingViewProps> = ({
   askLoading,
   openRouterConnected,
   activeModel,
+  isSignedIn,
+  workspace,
+  authLoading,
+  onConnectGoogle,
+  onRefreshWorkspace,
+  onSpeakAgenda,
+  focusMode,
+  focusDurationMin,
+  focusRemainingSec,
+  focusRunning,
+  focusStats,
+  nightReviewDoneToday,
+  onSelectFocusPreset,
+  onToggleFocusRun,
+  onResetFocus,
+  onOpenNightReview,
 }) => {
   const [question, setQuestion] = useState('');
+
+  const liveClockFull = formatLiveClock(now, true);
+  const liveClockShort = formatLiveClock(now, false);
+  const inMorningWindow = isInMorningAutoWindow(now);
+  const todayKey = getLocalDateKey(now);
+  const greetedToday = lastAutoGreetDate === todayKey;
+
+  const autoStatusText = !autoMorningGreet
+    ? 'PAUSED'
+    : routineRunning && routineSteps[0] === 'in_progress'
+      ? 'SPEAKING NOW'
+      : greetedToday && lastAutoGreetTime
+        ? `GREETED · ${lastAutoGreetTime}`
+        : inMorningWindow
+          ? 'LIVE · 5–9 AM'
+          : 'QUIET · 5–9 AM ONLY';
+
+  const priorityStatusText =
+    routineRunning && routineSteps[1] === 'in_progress'
+      ? 'READING ALOUD'
+      : openTaskCount > 0
+        ? `${openTaskCount} OPEN`
+        : 'ALL CLEAR';
+
+  const trackStatusText =
+    routineRunning && routineSteps[2] === 'in_progress'
+      ? 'STARTING'
+      : isPlayingMusic
+        ? 'PLAYING'
+        : trackCount > 0
+          ? `${trackCount} TRACK${trackCount === 1 ? '' : 'S'}`
+          : 'NONE LOADED';
 
   const handleAskSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -95,183 +186,221 @@ export const TodayBriefingView: React.FC<TodayBriefingViewProps> = ({
   };
 
   return (
-    <section aria-label="Today briefing" className="animate-view-enter">
-      {/* Welcome Row */}
-      <div className="mt-4 mb-6 flex items-center justify-between gap-4 px-0.5">
+    <section
+      id="command-center"
+      aria-label="Today briefing"
+      className="scroll-mt-24"
+    >
+      {/* Editorial Section Header */}
+      <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-[#0f172a]/10 pb-6">
         <div>
-          <div className="flex items-center gap-[9px] text-[10px] font-bold tracking-[1.45px] text-[#7d91a3]">
-            <span className="h-px w-[22px] bg-[#63bdb6]" aria-hidden="true" />
-            YOUR PERSONAL COMMAND CENTER
-          </div>
-          <h1 className="font-heading mt-[11px] mb-[7px] text-[clamp(30px,3.6vw,42px)] leading-[1.18] font-semibold tracking-[-1.6px] text-[#25384c]">
-            Good morning, <span className="text-[#56aaa7]">Anji.</span>
-          </h1>
-          <p className="m-0 text-[13.5px] text-[#7f8ea0]">
-            A little clarity for the day ahead. Jarvis is ready when you are.
+          <p className="m-0 font-body text-[12px] font-medium text-[hsl(215,25%,32%)]">
+            Command Center · Day {dayNumber} ·{' '}
+            <span data-testid="live-clock" className="tabular-nums text-[#0f172a]">
+              {liveClockFull}
+            </span>
           </p>
+          <h2 className="font-display mt-2 mb-0 text-[38px] leading-[1.02] font-normal tracking-[-0.03em] text-[#0f172a] sm:text-[46px]">
+            Today&apos;s live briefing.
+          </h2>
         </div>
 
-        <div
-          aria-label={`Day ${dayNumber}`}
-          className="flex h-[62px] w-[62px] shrink-0 flex-col items-center justify-center rounded-full border border-white/85 bg-white/55 text-[#536d83] shadow-[0_8px_24px_rgba(66,99,135,0.08)] sm:h-[75px] sm:w-[75px]"
-        >
-          <span className="font-heading tabular-nums text-[20px] leading-none font-bold sm:text-[23px]">
-            {dayNumber}
-          </span>
-          <small className="mt-1 text-[7.5px] font-bold tracking-[1px] text-[#93a3b2]">
-            YOUR DAY
-          </small>
-        </div>
-      </div>
-
-      {/* Main 2-Column Grid */}
-      <div className="grid grid-cols-1 gap-[17px] lg:grid-cols-[minmax(0,1.6fr)_minmax(265px,0.86fr)]">
-        {/* Hero Morning Routine Card */}
-        <article className="glass-panel hero-card-surface relative overflow-hidden p-5 sm:px-[27px] sm:pt-[25px] sm:pb-[22px]">
-          <div className="relative z-10 flex justify-between">
-            <div className="max-w-[245px] sm:max-w-[390px]">
-              <div className="flex items-center gap-[7px] text-[10px] font-bold tracking-[1.3px] text-[#58a8a4]">
-                <span className="live-dot h-[6px] w-[6px] rounded-full" aria-hidden="true" />
-                MORNING ROUTINE
-              </div>
-              <h2 className="font-heading mt-3.5 mb-2 text-[24px] leading-[1.24] font-semibold tracking-[-0.8px] text-[#2b4051] sm:text-[27px]">
-                Make space for
-                <br />
-                <em className="not-italic text-[#58a9a6]">a better day.</em>
-              </h2>
-              <p className="m-0 text-[12px] leading-relaxed text-[#8392a0]">
-                Weather, priorities, and a moment to wake up — in that order.
-              </p>
-            </div>
-
-            {/* Sun & Orbital Rings Art */}
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute -top-3 -right-4 h-[130px] w-[145px] scale-[0.68] opacity-60 sm:top-1 sm:right-[7%] sm:scale-100 sm:opacity-100"
+        <div className="flex items-center gap-3">
+          {routineRunning ? (
+            <button
+              type="button"
+              onClick={onStopRoutine}
+              className="inline-flex items-center gap-2 rounded-full border border-[#0f172a]/20 bg-white px-5 py-2.5 font-body text-[13px] font-medium text-[#0f172a] transition-transform duration-200 hover:scale-[1.03]"
             >
-              <div className="sun-core absolute top-[28px] left-[40px] h-[56px] w-[56px] rounded-full" />
-              <div className="sun-ring absolute top-[24px] left-[9px] h-[66px] w-[118px] -rotate-[28deg]" />
-              <div className="sun-ring absolute top-[14px] -left-[6px] h-[85px] w-[147px] rotate-[31deg]" />
-              <span className="absolute top-[8px] right-[17px] text-[13px] text-[#75c3bf]">✦</span>
-              <span className="absolute bottom-[12px] left-[19px] text-[17px] text-[#d2b9e9]">✧</span>
-            </div>
-          </div>
-
-          {/* 3 Routine Steps */}
-          <div className="relative z-10 mt-6 border-t border-[#678297]/12">
-            {STEP_META.map((step, idx) => {
-              const status = routineSteps[idx];
-              const isCurrent = status === 'in_progress';
-              const isDone = status === 'complete';
-              const statusLabel = isCurrent
-                ? 'IN PROGRESS'
-                : isDone
-                  ? 'COMPLETE'
-                  : 'READY';
-
-              return (
-                <div
-                  key={step.num}
-                  data-testid={`routine-step-${idx}`}
-                  data-status={status}
-                  className="flex min-h-[56px] items-center gap-3 border-b border-[#678297]/10 py-2 transition-colors"
-                >
-                  <span
-                    className={`font-heading tabular-nums grid h-[29px] w-[29px] shrink-0 place-items-center rounded-[9px] text-[10px] font-bold transition-all ${
-                      isCurrent
-                        ? 'bg-[#58bcb1] text-white shadow-[0_4px_12px_rgba(88,188,177,0.35)]'
-                        : isDone
-                          ? 'bg-[#e3f3ec] text-[#49a886]'
-                          : 'bg-white/70 text-[#91a2b0]'
-                    }`}
-                  >
-                    {step.num}
-                  </span>
-                  <div className="min-w-0">
-                    <b className="block text-[12px] font-semibold text-[#42576b]">{step.title}</b>
-                    <small className="mt-0.5 block text-[11px] text-[#8d9ca8]">{step.subtitle}</small>
-                  </div>
-                  <span
-                    className={`ml-auto text-[9.5px] font-bold tracking-[0.8px] whitespace-nowrap ${
-                      isCurrent
-                        ? 'text-[#399f96]'
-                        : isDone
-                          ? 'text-[#49a886]'
-                          : 'text-[#96a5b2]'
-                    }`}
-                  >
-                    {statusLabel}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Hero CTA */}
-          <div className="relative z-10 mt-[18px] flex flex-wrap items-center gap-3">
+              <Square className="h-3.5 w-3.5 fill-current" />
+              <span>Stop voice</span>
+            </button>
+          ) : (
             <button
               type="button"
               onClick={onRunRoutine}
-              disabled={routineRunning}
-              className="primary-cta inline-flex min-h-[42px] items-center gap-2 rounded-[11px] px-4 text-[12px] font-bold whitespace-nowrap"
+              className="pill-cta-sm whitespace-nowrap"
             >
-              <Sparkles className="h-4 w-4 shrink-0" />
-              <span>{routineRunning ? 'Running routine…' : 'Run morning routine'}</span>
-              <ArrowUpRight className="ml-0.5 h-4 w-4 shrink-0" />
+              Run live briefing
             </button>
+          )}
+        </div>
+      </div>
 
-            {routineRunning ? (
+      {/* Main 2-Column Editorial Grid */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1.55fr)_minmax(280px,0.9fr)]">
+        {/* Live Voice Schedule & Status Panel */}
+        <article className="glass-panel flex flex-col justify-between p-6 sm:p-8">
+          <div>
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h3 className="font-display m-0 text-[30px] leading-tight font-normal tracking-[-0.02em] text-[#0f172a]">
+                Automatic morning voice
+              </h3>
+              <span
+                data-testid="auto-window-status"
+                className="font-body text-[12px] font-medium tracking-[0.04em] text-[hsl(215,25%,32%)]"
+              >
+                {autoStatusText}
+              </span>
+            </div>
+            <p className="mt-2 mb-0 max-w-[540px] font-body text-[14px] leading-[1.6] text-[hsl(215,25%,32%)]">
+              Speaks naturally in English once each morning between 5:00 AM and 9:00 AM when your PC opens, then stays silent until tomorrow.
+            </p>
+
+            {autoplayBlockedPending && (
               <button
                 type="button"
-                onClick={onStopRoutine}
-                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-[11px] border border-[#d6e2ea] bg-white/70 px-3.5 text-[11.5px] font-semibold text-[#5a7084] transition-colors hover:bg-white"
+                onClick={onPlayPendingAutoGreet}
+                className="mt-5 flex w-full items-center justify-between gap-3 rounded-xl border border-[#0f172a]/15 bg-[#f8fafc] px-4 py-3 text-left font-body text-[13px] font-medium text-[#0f172a] transition-colors hover:bg-[#f1f5f9]"
               >
-                <Square className="h-3.5 w-3.5 fill-current" />
-                <span>Stop</span>
+                <span className="inline-flex items-center gap-2">
+                  <Volume2 className="h-4 w-4 shrink-0" />
+                  <span>Morning greeting ready — click to hear Jarvis speak.</span>
+                </span>
+                <span className="shrink-0 underline underline-offset-4">Play now</span>
               </button>
-            ) : (
-              <span className="text-[11px] text-[#8f9eaa]">About a minute, at your pace</span>
             )}
+          </div>
+
+          {/* Real-Time Status Rows (No Static READY Checklist) */}
+          <div className="mt-6 divide-y divide-[#0f172a]/10 border-t border-[#0f172a]/10">
+            {/* Row 1: 5:00 AM - 9:00 AM Auto-Voice Window */}
+            <div
+              data-testid="live-morning-window-row"
+              className="flex items-center gap-3.5 py-4"
+            >
+              <Volume2 className="h-4 w-4 shrink-0 text-[#0f172a]" />
+              <div className="min-w-0 flex-1">
+                <b className="block font-body text-[14px] font-medium text-[#0f172a]">
+                  Morning window (5:00 AM – 9:00 AM)
+                </b>
+                <small className="mt-0.5 block font-body text-[12.5px] text-[hsl(215,25%,32%)]">
+                  {!autoMorningGreet
+                    ? 'Auto-greet paused · trigger manually anytime'
+                    : greetedToday
+                      ? `Spoken automatically today at ${lastAutoGreetTime || liveClockShort}`
+                      : inMorningWindow
+                        ? 'Active window · speaks once on startup'
+                        : 'Quiet right now · arms tomorrow at 5:00 AM'}
+                </small>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoMorningGreet}
+                aria-label="Toggle automatic morning greeting between 5 AM and 9 AM"
+                data-testid="auto-morning-toggle"
+                onClick={() => onToggleAutoMorningGreet(!autoMorningGreet)}
+                className={`relative inline-flex h-[24px] w-[44px] shrink-0 cursor-pointer items-center rounded-full transition-colors ${
+                  autoMorningGreet ? 'bg-black' : 'bg-[#cbd5e1]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow-sm transition-transform ${
+                    autoMorningGreet ? 'translate-x-[23px]' : 'translate-x-[3px]'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {/* Row 2: Live Open Priorities */}
+            <div
+              data-testid="live-priorities-row"
+              className="flex items-center gap-3.5 py-4"
+            >
+              <ListChecks className="h-4 w-4 shrink-0 text-[#0f172a]" />
+              <div className="min-w-0 flex-1">
+                <b className="block font-body text-[14px] font-medium text-[#0f172a]">
+                  Today&apos;s live priorities
+                </b>
+                <small className="mt-0.5 block truncate font-body text-[12.5px] text-[hsl(215,25%,32%)]">
+                  {openTaskCount > 0
+                    ? firstNextMove
+                      ? `Next up: ${firstNextMove.text}`
+                      : `${openTaskCount} open item${openTaskCount === 1 ? '' : 's'} queued for your briefing`
+                    : 'No pending tasks right now'}
+                </small>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('tasks')}
+                className="ml-auto shrink-0 font-body text-[12px] font-medium text-[#0f172a] underline-offset-4 hover:underline"
+              >
+                {priorityStatusText}
+              </button>
+            </div>
+
+            {/* Row 3: Live Wake-Up Playlist */}
+            <div
+              data-testid="live-playlist-row"
+              className="flex items-center gap-3.5 pt-4"
+            >
+              <Music2 className="h-4 w-4 shrink-0 text-[#0f172a]" />
+              <div className="min-w-0 flex-1">
+                <b className="block font-body text-[14px] font-medium text-[#0f172a]">
+                  Wake-up soundtrack
+                </b>
+                <small className="mt-0.5 block font-body text-[12.5px] text-[hsl(215,25%,32%)]">
+                  {isPlayingMusic
+                    ? 'Playing your local wake-up music'
+                    : trackCount > 0
+                      ? `${trackCount} local audio track${trackCount === 1 ? '' : 's'} loaded on this PC`
+                      : 'Optional · load local MP3 tracks in Playlist'}
+                </small>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('playlist')}
+                className="ml-auto shrink-0 font-body text-[12px] font-medium text-[#0f172a] underline-offset-4 hover:underline"
+              >
+                {trackStatusText}
+              </button>
+            </div>
           </div>
         </article>
 
         {/* Right Column: Weather + Next Move */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-1 lg:grid-rows-2">
+        <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-1 lg:grid-rows-2">
           {/* Weather Card */}
-          <article className="glass-panel weather-card-surface flex flex-col justify-between p-5">
+          <article className="glass-panel flex flex-col justify-between p-6">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <span className="block text-[9.5px] font-bold tracking-[1.45px] text-[#91a0b1]">
-                  OUTSIDE RIGHT NOW
+                <span className="block font-body text-[12px] font-medium text-[hsl(215,25%,32%)]">
+                  Outside right now
                 </span>
-                <h3 className="font-heading mt-1.5 text-[15px] font-semibold text-[#40566a]">
-                  Your local weather
+                <h3 className="font-display mt-1 text-[24px] leading-tight font-normal text-[#0f172a]">
+                  Local weather
                 </h3>
               </div>
               <WeatherSymbol kind={weather.iconKind} />
             </div>
 
-            <div className="my-4 flex items-center gap-3.5">
+            <div className="my-5 flex items-baseline gap-4">
               <strong
                 data-testid="weather-temp"
-                className="font-heading tabular-nums text-[44px] leading-[0.95] font-medium tracking-[-2px] text-[#354d61]"
+                className="font-display tabular-nums text-[56px] leading-[0.9] font-normal tracking-[-0.04em] text-[#0f172a]"
               >
                 {weather.temp !== null ? `${weather.temp}°` : '--°'}
               </strong>
               <div className="min-w-0">
-                <b className="block truncate text-[12px] font-semibold text-[#536d80]">
+                <b className="block truncate font-body text-[14px] font-medium text-[#0f172a]">
                   {weather.loading ? 'Updating forecast…' : weather.description}
                 </b>
-                <small className="mt-1 block truncate text-[11px] text-[#8f9eaa]">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('settings')}
+                  title="Change weather city in Settings"
+                  className="mt-1 block max-w-full truncate text-left font-body text-[12.5px] text-[hsl(215,25%,32%)] underline-offset-4 hover:text-[#0f172a] hover:underline"
+                >
                   {weather.place}
-                </small>
+                </button>
               </div>
             </div>
 
-            <div className="flex items-center justify-between border-t border-[#6d8699]/12 pt-3 text-[11px] text-[#8c9ca9]">
+            <div className="flex items-center justify-between border-t border-[#0f172a]/10 pt-3.5 font-body text-[12.5px] text-[hsl(215,25%,32%)]">
               <span>
                 Feels like{' '}
-                <b className="tabular-nums font-semibold text-[#5c7285]">
+                <b className="tabular-nums font-medium text-[#0f172a]">
                   {weather.feels !== null ? `${weather.feels}°` : '--°'}
                 </b>
               </span>
@@ -279,35 +408,42 @@ export const TodayBriefingView: React.FC<TodayBriefingViewProps> = ({
                 type="button"
                 onClick={onRefreshWeather}
                 disabled={weather.loading}
-                className="inline-flex items-center gap-1 font-bold text-[#42a29e] transition-colors hover:text-[#257d7c] disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 font-medium text-[#0f172a] transition-opacity hover:opacity-70 disabled:opacity-50"
               >
                 <span>Refresh</span>
-                <RefreshCw className={`h-3 w-3 ${weather.loading ? 'animate-spin' : ''}`} />
+                <RefreshCw className={`h-3.5 w-3.5 ${weather.loading ? 'animate-spin' : ''}`} />
               </button>
             </div>
           </article>
 
           {/* Next Move Card */}
-          <article className="glass-panel quick-card-surface flex items-start gap-3.5 p-5">
-            <div className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-[11px] bg-[#e3daf9]/70 text-[#8f74b8]">
-              <Sparkles className="h-4 w-4" />
-            </div>
-            <div className="min-w-0 flex-1">
-              <span className="block text-[9.5px] font-bold tracking-[1.45px] text-[#91a0b1]">
-                YOUR NEXT MOVE
-              </span>
+          <article className="glass-panel flex flex-col justify-between p-6">
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-body text-[12px] font-medium text-[hsl(215,25%,32%)]">
+                  Your next move
+                </span>
+                {firstNextMove && firstNextMove.source !== 'manual' && (
+                  <span className="font-body text-[11px] font-medium text-[hsl(215,25%,32%)]">
+                    Via {firstNextMove.source}
+                  </span>
+                )}
+              </div>
               <p
                 data-testid="next-move-preview"
-                className="font-heading mt-2 mb-2 text-[13.5px] leading-[1.45] font-semibold text-[#475e71]"
+                className="font-display mt-3 mb-0 text-[26px] leading-[1.15] font-normal tracking-[-0.02em] text-[#0f172a]"
               >
                 {firstNextMove ? firstNextMove.text : 'Add a next move to see it here.'}
               </p>
+            </div>
+
+            <div className="mt-5 border-t border-[#0f172a]/10 pt-3.5">
               <button
                 type="button"
                 onClick={() => onNavigate('tasks')}
-                className="inline-flex items-center gap-1 text-[11.5px] font-bold text-[#42a29e] transition-colors hover:text-[#257d7c]"
+                className="inline-flex items-center gap-1.5 font-body text-[13px] font-medium text-[#0f172a] transition-opacity hover:opacity-70"
               >
-                <span>View your list</span>
+                <span>Open tasks &amp; MCP queue</span>
                 <ArrowRight className="h-3.5 w-3.5" />
               </button>
             </div>
@@ -315,104 +451,63 @@ export const TodayBriefingView: React.FC<TodayBriefingViewProps> = ({
         </div>
       </div>
 
-      {/* Recent Briefings */}
-      <div className="mt-7 mb-3 flex items-end justify-between px-0.5">
-        <div>
-          <span className="block text-[9.5px] font-bold tracking-[1.45px] text-[#91a0b1]">
-            YOUR PERSONAL HISTORY
-          </span>
-          <h2 className="font-heading mt-1 text-[18px] font-semibold tracking-[-0.4px] text-[#25384c]">
-            Recent briefings
-          </h2>
-        </div>
-        <span className="text-[11px] text-[#8f9eaa]">Saved on this device</span>
-      </div>
+      {/* Google Calendar & Gmail Morning Briefing */}
+      <WorkspaceBriefingCard
+        workspace={workspace}
+        authLoading={authLoading}
+        onConnectGoogle={onConnectGoogle}
+        onRefreshWorkspace={onRefreshWorkspace}
+        onSpeakAgenda={onSpeakAgenda}
+      />
 
-      <div data-testid="briefing-log" className="glass-panel min-h-[76px] px-4 py-1 sm:px-5">
-        {logs.length === 0 ? (
-          <div className="flex min-h-[68px] items-center justify-center gap-3 py-3 text-left text-[#8c9ca9]">
-            <span className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-[12px] bg-[#e4eff3]/80 text-[#7fa0a0]">
-              <Clock className="h-4 w-4" />
-            </span>
-            <div>
-              <strong className="block text-[12px] font-semibold text-[#66798c]">
-                Your mornings, remembered.
-              </strong>
-              <p className="mt-0.5 text-[11px] text-[#93a2af]">
-                Run a routine and your spoken briefing will appear here.
-              </p>
-            </div>
-          </div>
-        ) : (
-          <div className="divide-y divide-[#6d8699]/12">
-            {logs.slice(0, 6).map((log) => (
-              <div
-                key={log.id}
-                className="grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3 py-3"
-              >
-                <span className="grid h-[30px] w-[30px] place-items-center rounded-[10px] bg-[#e5f5f0] text-[#48ac96]">
-                  <Clock className="h-4 w-4" />
-                </span>
-                <div className="min-w-0">
-                  <strong className="block text-[12px] font-semibold text-[#475d72]">
-                    {log.title}
-                  </strong>
-                  <small className="mt-0.5 block truncate text-[11px] text-[#8d9ca9]">
-                    <span className="tabular-nums">{log.time}</span> · {log.preview}
-                  </small>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onReplayScript(log.script)}
-                  aria-label={`Replay ${log.title} from ${log.time}`}
-                  className="inline-flex items-center gap-1 rounded-[9px] border border-[#6e9ea4]/25 bg-white/65 px-2.5 py-1.5 text-[11px] font-bold text-[#449f9c] transition-colors hover:bg-white"
-                >
-                  <Play className="h-3 w-3 fill-current" />
-                  <span>Replay</span>
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+      {/* Focus Timer & Night-Before Review Ritual */}
+      <FocusTimerCard
+        mode={focusMode}
+        durationMin={focusDurationMin}
+        remainingSec={focusRemainingSec}
+        running={focusRunning}
+        stats={focusStats}
+        activeTask={firstNextMove}
+        nightReviewDoneToday={nightReviewDoneToday}
+        isEvening={now.getHours() >= 19}
+        onSelectPreset={onSelectFocusPreset}
+        onToggleRun={onToggleFocusRun}
+        onReset={onResetFocus}
+        onOpenNightReview={onOpenNightReview}
+      />
 
       {/* Ask Jarvis Command Bar */}
-      <section className="glass-panel ask-card-surface mt-5 grid grid-cols-1 items-center gap-4 p-5 lg:grid-cols-[1fr_minmax(300px,1.2fr)]">
-        <div className="flex items-center gap-3">
-          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[11px] bg-[#def1ed] text-[#40a99f]">
-            <Sparkles className="h-4 w-4" />
+      <section className="glass-panel mt-6 grid grid-cols-1 items-center gap-5 p-6 sm:p-8 lg:grid-cols-[1fr_minmax(320px,1.25fr)]">
+        <div>
+          <span className="block font-body text-[12px] font-medium text-[hsl(215,25%,32%)]">
+            Instant voice answer
           </span>
-          <div>
-            <span className="block text-[9.5px] font-bold tracking-[1.45px] text-[#91a0b1]">
-              A QUICK QUESTION?
-            </span>
-            <h2 className="font-heading my-0.5 text-[15px] font-semibold text-[#3a5166]">
-              Ask Jarvis anything.
-            </h2>
-            <p className="m-0 text-[11.5px] text-[#8897a6]">
-              {openRouterConnected ? (
-                <>
-                  OpenRouter connected · <span className="font-medium text-[#4a8e8a]">{activeModel}</span>
-                </>
-              ) : (
-                <>
-                  Get a concise Tenglish answer, spoken out loud ·{' '}
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('settings')}
-                    className="font-semibold text-[#42a29e] underline-offset-2 hover:underline"
-                  >
-                    Add OpenRouter key
-                  </button>
-                </>
-              )}
-            </p>
-          </div>
+          <h3 className="font-display mt-1 mb-1 text-[30px] leading-tight font-normal tracking-[-0.02em] text-[#0f172a]">
+            Ask Jarvis anything.
+          </h3>
+          <p className="m-0 font-body text-[13px] text-[hsl(215,25%,32%)]">
+            {openRouterConnected ? (
+              <>
+                OpenRouter connected · <span className="font-medium text-[#0f172a]">{activeModel}</span>
+              </>
+            ) : (
+              <>
+                Concise English answer spoken aloud ·{' '}
+                <button
+                  type="button"
+                  onClick={() => onNavigate('settings')}
+                  className="font-medium text-[#0f172a] underline underline-offset-4 hover:opacity-75"
+                >
+                  Add OpenRouter key
+                </button>
+              </>
+            )}
+          </p>
         </div>
 
         <form
           onSubmit={handleAskSubmit}
-          className="flex h-[44px] items-center rounded-[12px] border border-[#d8e3eb]/90 bg-white/85 p-1 shadow-[0_3px_10px_rgba(52,84,107,0.04)]"
+          className="flex h-[50px] items-center rounded-full border border-[#0f172a]/15 bg-white p-1.5 pl-5"
         >
           <label htmlFor="ask-jarvis-input" className="sr-only">
             Ask Jarvis a question
@@ -424,12 +519,12 @@ export const TodayBriefingView: React.FC<TodayBriefingViewProps> = ({
             onChange={(e) => setQuestion(e.target.value)}
             placeholder="What should I focus on today?"
             autoComplete="off"
-            className="min-w-0 flex-1 bg-transparent px-3 text-[12.5px] text-[#354c61] placeholder-[#98a6b3] focus:outline-none"
+            className="min-w-0 flex-1 bg-transparent font-body text-[14px] text-[#0f172a] placeholder-[#64748b] focus:outline-none"
           />
           <button
             type="submit"
             disabled={askLoading || !question.trim()}
-            className="inline-flex h-full items-center gap-1.5 rounded-[9px] bg-[#52b6ad] px-3.5 text-[11.5px] font-bold whitespace-nowrap text-white transition-colors hover:bg-[#43a69d] disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex h-full items-center gap-1.5 rounded-full bg-black px-5 font-body text-[13px] font-medium whitespace-nowrap text-white transition-transform duration-200 hover:scale-[1.03] disabled:cursor-not-allowed disabled:opacity-50"
           >
             <span>{askLoading ? 'Thinking…' : 'Ask Jarvis'}</span>
             <ArrowUpRight className="h-3.5 w-3.5" />
@@ -440,7 +535,7 @@ export const TodayBriefingView: React.FC<TodayBriefingViewProps> = ({
           <div
             aria-live="polite"
             data-testid="ask-answer"
-            className="col-span-full flex items-start justify-between gap-3 rounded-[12px] bg-[#e8f6f2]/80 px-4 py-3 text-[12.5px] leading-relaxed text-[#455e72]"
+            className="col-span-full flex items-start justify-between gap-4 rounded-2xl border border-[#0f172a]/10 bg-[#f8fafc] px-5 py-4 font-body text-[14px] leading-[1.6] text-[#0f172a]"
           >
             <p className="m-0">{askAnswer}</p>
             {!askLoading && (
@@ -448,7 +543,7 @@ export const TodayBriefingView: React.FC<TodayBriefingViewProps> = ({
                 type="button"
                 onClick={() => onReplayScript(askAnswer)}
                 aria-label="Replay Jarvis answer"
-                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-white/75 px-2.5 py-1 text-[11px] font-bold text-[#3f9d98] hover:bg-white"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#0f172a]/15 bg-white px-3.5 py-1.5 font-body text-[12px] font-medium text-[#0f172a] transition-transform duration-200 hover:scale-[1.03]"
               >
                 <Play className="h-3 w-3 fill-current" />
                 <span>Speak</span>
@@ -457,6 +552,64 @@ export const TodayBriefingView: React.FC<TodayBriefingViewProps> = ({
           </div>
         )}
       </section>
+
+      {/* Recent Briefings */}
+      <div className="mt-10 mb-4 flex items-end justify-between gap-4">
+        <div>
+          <span className="block font-body text-[12px] font-medium text-[hsl(215,25%,32%)]">
+            Personal history
+          </span>
+          <h3 className="font-display mt-1 mb-0 text-[30px] leading-tight font-normal tracking-[-0.02em] text-[#0f172a]">
+            Recent briefings
+          </h3>
+        </div>
+        <span className="font-body text-[12.5px] text-[hsl(215,25%,32%)]">
+          {isSignedIn ? 'Synced to your account' : 'Saved on this device'}
+        </span>
+      </div>
+
+      <div data-testid="briefing-log" className="glass-panel min-h-[84px] px-6 py-2">
+        {logs.length === 0 ? (
+          <div className="flex min-h-[76px] items-center justify-center gap-3 py-4 text-left text-[hsl(215,25%,32%)]">
+            <Clock className="h-4 w-4 shrink-0 text-[#0f172a]" />
+            <div>
+              <strong className="block font-body text-[14px] font-medium text-[#0f172a]">
+                Your mornings, remembered.
+              </strong>
+              <p className="mt-0.5 mb-0 font-body text-[12.5px] text-[hsl(215,25%,32%)]">
+                Morning auto-greetings and manual briefings appear here with instant replay.
+              </p>
+            </div>
+          </div>
+        ) : (
+          <div className="divide-y divide-[#0f172a]/10">
+            {logs.slice(0, 6).map((log) => (
+              <div
+                key={log.id}
+                className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4 py-4"
+              >
+                <div className="min-w-0">
+                  <strong className="block font-body text-[14px] font-medium text-[#0f172a]">
+                    {log.title}
+                  </strong>
+                  <small className="mt-1 block truncate font-body text-[12.5px] text-[hsl(215,25%,32%)]">
+                    <span className="tabular-nums">{log.time}</span> · {log.preview}
+                  </small>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onReplayScript(log.script)}
+                  aria-label={`Replay ${log.title} from ${log.time}`}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#0f172a]/15 bg-white px-4 py-1.5 font-body text-[12px] font-medium text-[#0f172a] transition-transform duration-200 hover:scale-[1.03]"
+                >
+                  <Play className="h-3 w-3 fill-current" />
+                  <span>Replay</span>
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </section>
   );
 };
