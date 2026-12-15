@@ -1,0 +1,6 @@
+{
+  "name": "Jarvis PC",
+  "description": "A calm, personal desktop voice assistant for Anji with morning briefings, Tenglish OpenRouter AI replies, task queues, wake-up playlists, and Windows 11 PWA support.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,11 @@
+{
+  "name": "Jarvis PC — Anji's Personal Assistant",
+  "short_name": "Jarvis PC",
+  "description": "A calm, personal morning assistant for Anji.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#edf5fb",
+  "theme_color": "#edf5fb",
+  "orientation": "any",
+  "categories": ["productivity", "lifestyle"]
+}
